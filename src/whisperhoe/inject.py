@@ -11,6 +11,10 @@ def _run(*cmd, data: bytes | None = None, capture=False):
     return subprocess.run(cmd, input=data, capture_output=capture, check=False, timeout=3)
 
 
+def is_terminal() -> bool:
+    return _focused_class() in _TERMINALS
+
+
 def _focused_class() -> str:
     try:
         out = _run("xdotool", "getactivewindow", "getwindowclassname", capture=True)

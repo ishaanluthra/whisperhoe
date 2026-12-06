@@ -76,6 +76,14 @@ voice = true
 voice_name = "en_GB-alan-medium"
 ```
 
+## Safety
+
+The wake word can be triggered by any voice near the mic, including a video or a call. So:
+
+- Shell commands and shutdown/restart started by voice only run after you **hold Right Alt and say "yes"**. Set `handsfree_risky = true` to allow a spoken "yes" instead.
+- Closing apps or windows asks first and accepts a spoken "yes" / "haan".
+- Hands-free dictation ends after 90 s of silence and never presses Enter in a terminal.
+
 ## Privacy
 
 The mic is always open for the wake word, but audio never leaves your computer. The learning files in `~/.local/share/whisperhoe/` hold command history (never dictated text), learned phrases and frequent names. They are plain JSON, readable only by you.

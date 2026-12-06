@@ -30,6 +30,10 @@ class Config:
     command_silence_s: float = 0.8  # pause that ends a spoken command
     dictation_silence_s: float = 0.7  # pause that ends one dictated sentence
     session_timeout_s: float = 20.0  # grid / numbers close after this long without a word
+    dictation_idle_s: float = 90.0  # hands-free dictation ends after this much silence
+    # shell and power commands started by voice need Right Alt + "yes" to confirm, so audio
+    # from a video or another person can never run them. True allows a spoken "yes".
+    handsfree_risky: bool = False
     wm_mod: str = "alt"  # window manager modifier (dwm default MODKEY = Mod1/Alt)
     # audio
     input_device: int | str | None = None

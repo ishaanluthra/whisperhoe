@@ -6,6 +6,7 @@ Run with `whisperhoe` (launcher `~/.local/bin/whisperhoe` -> `uv run whisperhoe`
 
 ## Behaviour
 - Hands-free (`listen.py`): openWakeWord `hey_jarvis` on the always-open mic, then an energy end-pointer captures until a pause. Listener modes wake/capture/hold; it holds while we speak, transcribe or a hotkey owns the mic (`App._arm` decides). Sessions (dictation, grid, numbers) keep capturing without the wake word.
+- Safety: `App.source` is hotkey|voice per utterance. Voice-started shell/power set `pending_needs_key`: only Right Alt + yes confirms (`handsfree_risky` overrides). Dictation capture has `dictation_idle_s` timeout and never sends Return to a terminal (`inject.is_terminal`). Keep these when changing the flow.
 - Output language: everything shown or spoken is English (user speaks Hinglish). Keep new Action descs and messages English; failures start with "Couldn't find" (learn.failed).
 - Caps Lock (hold with left pinky) = dictate: speech is pasted into the focused window (Ctrl+V, Ctrl+Shift+V in terminals), clipboard restored.
 - Right Alt = command: speech is parsed into an action. Safe actions run at once; risky ones (shell, close window/app, power) show the exact action on the orb and wait for "haan"/"nahi" spoken with the command key (times out after 20 s).

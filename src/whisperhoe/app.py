@@ -23,7 +23,7 @@ from .commands.parser import Action
 from .commands.text import romanize
 from .config import Config
 from .hotkey import HotkeyListener
-from .inject import type_text
+from .inject import is_terminal, type_text
 from .learn import Learner, failed
 from .persona import Persona, greeting
 from .stt import Transcriber
@@ -53,6 +53,8 @@ class App:
         self.press_t = 0.0
         self.pending: Action | None = None
         self.pending_deadline = 0.0
+        self.pending_needs_key = False  # risky + came by voice: confirm only with the hotkey
+        self.source = "hotkey"  # where the current utterance came from: hotkey | voice
         self.session: str | None = None  # dictation | grid | numbers
         self.hotkey_live = False  # a hotkey owns the mic right now
         self.capturing = False  # hands-free command capture after the wake word
@@ -100,7 +102,8 @@ class App:
                 self.listener = await run(None, lambda: Listener(
                     self.cfg.wake_word, self.cfg.wake_threshold,
                     on_wake=lambda: soon(self._wake),
-                    on_utterance=lambda a: soon(lambda: asyncio.ensure_future(self._process(a))),
+                    on_utterance=lambda a: soon(
+                        lambda: asyncio.ensure_future(self._process(a, "voice"))),
                     on_timeout=lambda: soon(self._capture_timeout)))
                 self.listener.start()
             except Exception as exc:  # noqa: BLE001 - hotkeys still work
@@ -179,11 +182,13 @@ class App:
         if self.hotkey_live or self.busy or self.speaking:
             lst.hold()
         elif self.session == "dictation":
-            lst.capture(None, self.cfg.dictation_silence_s)
+            lst.capture(self.cfg.dictation_idle_s, self.cfg.dictation_silence_s)
         elif self.session == "type_once":
             lst.capture(8.0, self.cfg.dictation_silence_s + 0.3)
         elif self.session:
             lst.capture(self.cfg.session_timeout_s, 0.6)
+        elif self.pending and self.pending_needs_key:
+            lst.hold()  # only Right Alt + "yes" can confirm this one
         elif self.pending:
             lst.capture(max(1.0, self.pending_deadline - time.monotonic()), 0.6)
         else:
@@ -217,6 +222,8 @@ class App:
         self.capturing = False
         if self.session == "type_once":
             self._end_session("Nothing to type.")
+        elif self.session == "dictation":
+            self._end_session("Dictation off.")
         elif self.session in ("grid", "numbers"):
             self._end_session("Closed.")
         elif self.pending:
@@ -270,10 +277,11 @@ class App:
         self._cap.cancel()
         audio = self.rec.end()
         self.toggled = self.hotkey_live = False
-        await self._process(audio)
+        await self._process(audio, "hotkey")
 
     # ---- one utterance, whatever brought it in ----------------------------------------------
-    async def _process(self, audio: np.ndarray):
+    async def _process(self, audio: np.ndarray, source: str):
+        self.source = source
         self.capturing = False
         self.busy = True
         if self.listener:
@@ -324,6 +332,9 @@ class App:
 
     # ---- commands ----------------------------------------------------------------------------
     async def _command(self, text: str):
+        if self.pending and self.pending_needs_key and self.source != "hotkey":
+            self.ui.note("Confirm", "Hold Right Alt and say yes to confirm.", 0)
+            return
         if self.pending:
             action, self.pending = self.pending, None
             ans = commands.answer(text)
@@ -365,9 +376,15 @@ class App:
             self.say(line)
         elif action.confirm:
             self.pending = action
+            self.pending_needs_key = (action.kind in ("shell", "power") and self.source == "voice"
+                                      and not self.cfg.handsfree_risky)
             self.pending_deadline = time.monotonic() + self.cfg.confirm_timeout_s
-            self.ui.note("Confirm \u00b7 yes or no", action.desc, 0)
-            self.say(self.persona.confirm_line(action))
+            if self.pending_needs_key:
+                self.ui.note("Confirm \u00b7 hold Right Alt, say yes", action.desc, 0)
+                self.say(f"{self.persona.confirm_line(action)} Hold Right Alt and say yes.")
+            else:
+                self.ui.note("Confirm \u00b7 yes or no", action.desc, 0)
+                self.say(self.persona.confirm_line(action))
             self.loop.call_later(self.cfg.confirm_timeout_s, self._expire, action)
         else:
             msg = await self._execute(action)
@@ -474,6 +491,10 @@ class App:
                     self.last_typed = ""
                 self.ui.note("Dictation", "Removed that.", 0)
             elif kind == "keys":
+                if "Return" in payload and await self._run(is_terminal):
+                    self.ui.note("Dictation", "I won't press Enter in a terminal.", 0)
+                    self.say("I won't press Enter in a terminal.")
+                    return
                 await self._run(commands.run, Action("keys", payload, {"keys": payload.split()}))
                 self.last_typed, self._after_break = "", True
             else:

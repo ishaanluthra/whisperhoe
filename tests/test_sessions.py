@@ -30,6 +30,7 @@ class SessionTest(unittest.TestCase):
             mock.patch.object(app_mod.commands, "run", lambda a: self.ran.append(a) or a.desc),
             mock.patch.object(screen, "click_at", lambda x, y, b=1, c=1: self.clicks.append((x, y, b, c))),
             mock.patch.object(screen, "screen_size", lambda: (900, 900)),
+            mock.patch.object(app_mod, "is_terminal", lambda: False),
             mock.patch.object(screen, "targets", lambda: [(10, 10, "File"), (50, 10, "Edit")]),
         ]
         for p in patches:
@@ -60,6 +61,33 @@ class SessionTest(unittest.TestCase):
         a.session = None  # what _process does before typing
         self.go(a._type("Kal meeting hai"))
         self.assertEqual(self.typed, ["Kal meeting hai"])
+
+    def test_risky_by_voice_needs_hotkey(self):
+        a = self.app
+        a.source = "voice"
+        self.go(a._command("run ls"))
+        self.assertTrue(a.pending and a.pending_needs_key)
+        self.go(a._command("yes"))  # spoken yes is refused
+        self.assertEqual(self.ran, [])
+        self.assertIsNotNone(a.pending)
+        a.source = "hotkey"
+        self.go(a._command("yes"))  # Right Alt + yes runs it
+        self.assertEqual([x.kind for x in self.ran], ["shell"])
+
+    def test_close_app_by_voice_confirms_by_voice(self):
+        a = self.app
+        a.source = "voice"
+        self.go(a._command("chrome band karo"))
+        self.assertFalse(a.pending_needs_key)
+        self.go(a._command("haan"))
+        self.assertEqual([x.kind for x in self.ran], ["killapp"])
+
+    def test_no_enter_in_terminal_dictation(self):
+        a = self.app
+        self.go(a._start_session("dictation"))
+        with mock.patch.object(app_mod, "is_terminal", lambda: True):
+            self.go(a._dictate_more("new line"))
+        self.assertEqual(self.ran, [])
 
     def test_grid_zoom_and_click(self):
         a = self.app
