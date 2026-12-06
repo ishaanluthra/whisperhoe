@@ -71,6 +71,7 @@ hotkey_command = "Alt_R"
 wake = true
 wake_word = "hey_jarvis"
 wm_mod = "alt"             # your window manager modifier (dwm default)
+plain_text = true          # typed text lowercase, no punctuation
 model = "large-v3-turbo"   # "small" for low VRAM
 voice = true
 voice_name = "en_GB-alan-medium"

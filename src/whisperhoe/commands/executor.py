@@ -38,7 +38,9 @@ def run(a: Action) -> str:
         title = windows.focus_matching(args["names"])
         return f"Switched to {title or args['names'][0]}" if title is not None else "Couldn't find that window"
     elif k == "type":
-        _run("xdotool", "type", "--clearmodifiers", "--delay", "0", "--", args["text"], timeout=15)
+        from ..inject import type_text
+
+        type_text(args["text"])
     elif k == "volume":
         _run("pactl", *args["args"])
     elif k == "media":

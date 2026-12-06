@@ -2,6 +2,7 @@ import unittest
 
 from whisperhoe.commands.apps import App, AppIndex
 from whisperhoe.commands.parser import answer, dictation_edit, number_in, parse, parse_pick
+from whisperhoe.commands.text import plain
 
 APPS = AppIndex([
     App("Google Chrome", ["chrome"], ["Google Chrome", "google-chrome", "Web Browser"]),
@@ -133,6 +134,13 @@ class ParserTest(unittest.TestCase):
         self.assertEqual(parse_pick("right click")["button"], 3)
         self.assertTrue(parse_pick("cancel")["cancel"])
         self.assertTrue(parse_pick("wapas")["back"])
+
+    def test_plain_text(self):
+        self.assertEqual(plain("Hello, how are you?"), "hello how are you")
+        self.assertEqual(plain("Meet me at 5.30 PM."), "meet me at 5.30 pm")
+        self.assertEqual(plain("I don't know!"), "i don't know")
+        self.assertEqual(plain("Mail ishaan@gmail.com, okay?"), "mail ishaan@gmail.com okay")
+        self.assertEqual(plain("\u201cKal\u201d - meeting hai."), "kal meeting hai")
 
     def test_answer(self):
         for t in ("haan", "haan kar do", "yes", "ha chalao"):

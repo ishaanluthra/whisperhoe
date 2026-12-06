@@ -1,6 +1,8 @@
 """Put text into the focused window (X11): clipboard paste, then restore the clipboard."""
 
 import subprocess
+
+from .commands.text import plain
 import time
 
 _TERMINALS = {"kitty", "alacritty", "konsole", "xterm", "urxvt", "foot", "wezterm",
@@ -39,8 +41,15 @@ def _set_clipboard(data: bytes):
     p.stdin.close()
 
 
-def type_text(text: str, paste: bool = True):
-    if not text:
+PLAIN = True  # lowercase, no punctuation (set from config by the app)
+
+
+def type_text(text: str, paste: bool = True, raw: bool = False):
+    """raw=True types exactly (spoken 'full stop' etc.); otherwise follows PLAIN."""
+    if PLAIN and not raw:
+        lead = " " if text.startswith(" ") else ""
+        text = lead + plain(text)
+    if not text.strip():
         return
     if not paste:
         _run("xdotool", "type", "--clearmodifiers", "--delay", "0", "--", text)

@@ -21,6 +21,13 @@ def romanize(text: str) -> str:
     return _DEVANAGARI.sub(conv, text)
 
 
+def plain(text: str) -> str:
+    """Lowercase, no sentence punctuation. Keeps it inside tokens: 5.30, don't, a@b.com, e-mail."""
+    out = re.sub(r"[!?;\"\u201c\u201d\u2018\u2019()\[\]{}\u2026\u0964]", "", text)
+    out = re.sub(r"(?<!\w)[.,:'/@-]+|[.,:'/@-]+(?!\w)", "", out)
+    return re.sub(r"\s+", " ", out).strip().lower()
+
+
 def norm_token(token: str) -> str:
     """Lowercase, letters/digits only, repeated letters collapsed ('kholoo' -> 'kholo')."""
     token = re.sub(r"[^a-z0-9]", "", token.lower())

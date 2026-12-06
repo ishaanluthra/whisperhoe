@@ -23,6 +23,7 @@ from .commands.parser import Action
 from .commands.text import romanize
 from .config import Config
 from .hotkey import HotkeyListener
+from . import inject
 from .inject import is_terminal, type_text
 from .learn import Learner, failed
 from .persona import Persona, greeting
@@ -86,6 +87,7 @@ class App:
         self.learn = Learner()
         self.persona = Persona()
         parser.WM_MOD = self.cfg.wm_mod
+        inject.PLAIN = self.cfg.plain_text
         if self.cfg.voice:
             try:
                 from .voice import Voice
@@ -498,7 +500,7 @@ class App:
                 await self._run(commands.run, Action("keys", payload, {"keys": payload.split()}))
                 self.last_typed, self._after_break = "", True
             else:
-                await self._run(type_text, payload, self.cfg.paste)
+                await self._run(type_text, payload, self.cfg.paste, True)  # spoken punctuation
                 self.last_typed = payload
             return
         text = romanize(text)

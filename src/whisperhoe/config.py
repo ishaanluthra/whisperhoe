@@ -42,6 +42,7 @@ class Config:
     max_record_s: float = 300.0  # auto-stop a forgotten toggle after this
     # output
     paste: bool = True  # False = type with xdotool instead of clipboard paste
+    plain_text: bool = True  # typed text: lowercase, no punctuation (False = as transcribed)
 
 
 def load() -> Config:
