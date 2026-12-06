@@ -1,7 +1,7 @@
 """Settings. Defaults live here; ~/.config/whisperhoe/config.toml overrides them."""
 
 import tomllib
-from dataclasses import dataclass, fields
+from dataclasses import dataclass, field, fields
 from pathlib import Path
 
 CONFIG_PATH = Path.home() / ".config" / "whisperhoe" / "config.toml"
@@ -34,6 +34,7 @@ class Config:
     # shell and power commands started by voice need Right Alt + "yes" to confirm, so audio
     # from a video or another person can never run them. True allows a spoken "yes".
     handsfree_risky: bool = False
+    terminal_classes: list = field(default_factory=list)  # extra WM_CLASS names to treat as terminals
     wm_mod: str = "alt"  # window manager modifier (dwm default MODKEY = Mod1/Alt)
     # audio
     input_device: int | str | None = None

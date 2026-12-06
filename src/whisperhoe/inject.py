@@ -7,6 +7,9 @@ import time
 
 _TERMINALS = {"kitty", "alacritty", "konsole", "xterm", "urxvt", "foot", "wezterm",
               "gnome-terminal", "xfce4-terminal", "terminator", "tilix", "st", "ghostty"}
+_TERMINAL_HINTS = ("term", "kitty", "alacritty", "konsole", "foot", "tilix", "ghostty", "st-256color",
+                   "tmux", "wezterm", "console")
+EXTRA_TERMINALS: set[str] = set()  # user additions from config
 
 
 def _run(*cmd, data: bytes | None = None, capture=False):
@@ -14,7 +17,12 @@ def _run(*cmd, data: bytes | None = None, capture=False):
 
 
 def is_terminal() -> bool:
-    return _focused_class() in _TERMINALS
+    """Is the focused window a terminal? Fails closed: unknown counts as a terminal."""
+    cls = _focused_class()
+    if not cls:
+        return True
+    return (cls in _TERMINALS or cls in EXTRA_TERMINALS
+            or any(h in cls for h in _TERMINAL_HINTS))
 
 
 def _focused_class() -> str:

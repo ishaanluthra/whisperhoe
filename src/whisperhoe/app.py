@@ -30,6 +30,9 @@ from .persona import Persona, greeting
 from .stt import Transcriber
 
 
+SUBMIT_KEYS = ("return", "kp_enter", "ctrl+m", "ctrl+j")  # all of these submit a terminal line
+
+
 def _words(text: str) -> str:
     n = len(text.split())
     return f"Typed {n} word{'s' if n != 1 else ''}"
@@ -88,6 +91,7 @@ class App:
         self.persona = Persona()
         parser.WM_MOD = self.cfg.wm_mod
         inject.PLAIN = self.cfg.plain_text
+        inject.EXTRA_TERMINALS = {c.lower() for c in self.cfg.terminal_classes}
         if self.cfg.voice:
             try:
                 from .voice import Voice
@@ -369,7 +373,20 @@ class App:
                 return
         await self._dispatch(action, text, via_alias)
 
+    async def _submits_to_terminal(self, action: Action) -> bool:
+        """Would this voice action press Enter (or an Enter alias) into a terminal?"""
+        if action.kind != "keys":
+            return False
+        keys = " ".join(action.args.get("keys", [])).lower()
+        return any(k in keys for k in SUBMIT_KEYS) and await self._run(is_terminal)
+
     async def _dispatch(self, action: Action | None, text: str, via_alias: bool = False):
+        if (action is not None and self.source == "voice" and not action.confirm
+                and await self._submits_to_terminal(action)):
+            # typed-then-submitted text would run as a command: same gate as shell
+            action = Action(action.kind, f"Press {action.desc.removeprefix('Press ')} in the terminal?",
+                            action.args, confirm=True)
+            action.args["_terminal_submit"] = True
         if action is None or action.kind == "miss":
             self.learn.result(text, None, False)
             huh = self.persona.huh()
@@ -378,8 +395,8 @@ class App:
             self.say(line)
         elif action.confirm:
             self.pending = action
-            self.pending_needs_key = (action.kind in ("shell", "power") and self.source == "voice"
-                                      and not self.cfg.handsfree_risky)
+            self.pending_needs_key = self.source == "voice" and not self.cfg.handsfree_risky and (
+                action.kind in ("shell", "power") or action.args.get("_terminal_submit", False))
             self.pending_deadline = time.monotonic() + self.cfg.confirm_timeout_s
             if self.pending_needs_key:
                 self.ui.note("Confirm \u00b7 hold Right Alt, say yes", action.desc, 0)
@@ -493,7 +510,7 @@ class App:
                     self.last_typed = ""
                 self.ui.note("Dictation", "Removed that.", 0)
             elif kind == "keys":
-                if "Return" in payload and await self._run(is_terminal):
+                if any(k in payload.lower() for k in SUBMIT_KEYS) and await self._run(is_terminal):
                     self.ui.note("Dictation", "I won't press Enter in a terminal.", 0)
                     self.say("I won't press Enter in a terminal.")
                     return

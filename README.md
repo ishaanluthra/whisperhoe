@@ -83,7 +83,7 @@ The wake word can be triggered by any voice near the mic, including a video or a
 
 - Shell commands and shutdown/restart started by voice only run after you **hold Right Alt and say "yes"**. Set `handsfree_risky = true` to allow a spoken "yes" instead.
 - Closing apps or windows asks first and accepts a spoken "yes" / "haan".
-- Hands-free dictation ends after 90 s of silence and never presses Enter in a terminal.
+- Pressing Enter (or Ctrl+M / Ctrl+J) in a terminal by voice also needs Right Alt + "yes", so typed text can't be run by someone else's voice. Hands-free dictation ends after 90 s of silence. If the focused window can't be identified it is treated as a terminal; add others with `terminal_classes = ["myterm"]`.
 
 ## Privacy
 

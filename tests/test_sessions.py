@@ -82,6 +82,25 @@ class SessionTest(unittest.TestCase):
         self.go(a._command("haan"))
         self.assertEqual([x.kind for x in self.ran], ["killapp"])
 
+    def test_voice_enter_in_terminal_needs_hotkey(self):
+        a = self.app
+        a.source = "voice"
+        with mock.patch.object(app_mod, "is_terminal", lambda: True):
+            self.go(a._command("press enter"))
+            self.assertTrue(a.pending and a.pending_needs_key)
+            self.go(a._command("yes"))  # spoken yes refused
+            self.assertEqual(self.ran, [])
+            self.go(a._command("press control m"))  # still pending, still blocked
+            a.source = "hotkey"
+            self.go(a._command("yes"))
+        self.assertEqual([x.args["keys"] for x in self.ran], [["Return"]])
+
+    def test_voice_enter_outside_terminal_runs(self):
+        a = self.app
+        a.source = "voice"
+        self.go(a._command("press enter"))  # is_terminal patched False in setUp
+        self.assertEqual([x.args["keys"] for x in self.ran], [["Return"]])
+
     def test_no_enter_in_terminal_dictation(self):
         a = self.app
         self.go(a._start_session("dictation"))
@@ -121,3 +140,12 @@ class SessionTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TerminalDetectTest(unittest.TestCase):
+    def test_fails_closed_and_matches_variants(self):
+        from whisperhoe import inject
+        for cls, expect in (("", True), ("kitty", True), ("org.wezfurlong.wezterm", True),
+                            ("st-256color", True), ("firefox", False), ("google-chrome", False)):
+            with mock.patch.object(inject, "_focused_class", lambda c=cls: c):
+                self.assertEqual(inject.is_terminal(), expect, cls)
