@@ -77,6 +77,18 @@ class SessionTest(unittest.TestCase):
         self.go(a._command("yes"))  # Right Alt + yes runs it
         self.assertEqual([x.kind for x in self.ran], ["shell"])
 
+    def test_risky_by_voice_refused_without_hotkey(self):
+        a = self.app
+        a.source = "voice"  # default config: no hotkey, handsfree_risky off
+        self.go(a._command("run ls"))
+        self.assertIsNone(a.pending)
+        self.go(a._command("yes"))
+        self.assertEqual(self.ran, [])
+        a.cfg.handsfree_risky = True  # explicit opt-in: spoken yes works
+        self.go(a._command("run ls"))
+        self.go(a._command("yes"))
+        self.assertEqual([x.kind for x in self.ran], ["shell"])
+
     def test_close_app_by_voice_confirms_by_voice(self):
         a = self.app
         a.source = "voice"

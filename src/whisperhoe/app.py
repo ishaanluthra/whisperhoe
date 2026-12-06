@@ -456,11 +456,14 @@ class App:
             self.ui.note("", line, 4)
             if not self.conversing:  # in conversation, background chatter shouldn't make me talk
                 self.say(line)
+        elif action.confirm and self._risky_by_voice(action) and not self.cfg.hotkey_command:
+            # fail closed: with no confirm key, risky voice actions are refused unless opted in
+            msg = "For safety I won't do that by voice. Set handsfree_risky to allow it."
+            self.ui.note("Blocked", msg, 5)
+            self.say("For safety, I won't do that by voice.")
         elif action.confirm:
             self.pending = action
-            self.pending_needs_key = (self.source == "voice" and not self.cfg.handsfree_risky
-                                      and bool(self.cfg.hotkey_command)) and (
-                action.kind in ("shell", "power") or action.args.get("_terminal_submit", False))
+            self.pending_needs_key = self._risky_by_voice(action)
             self.pending_deadline = time.monotonic() + self.cfg.confirm_timeout_s
             if self.pending_needs_key:
                 self.ui.note("Confirm \u00b7 hold Right Alt, say yes", action.desc, 0)
@@ -476,6 +479,10 @@ class App:
             label, caption, spoken = self.persona.ran(action, msg)
             self.ui.note(label, caption, 4)
             self.say(spoken)
+
+    def _risky_by_voice(self, action: Action) -> bool:
+        return (self.source == "voice" and not self.cfg.handsfree_risky and
+                (action.kind in ("shell", "power") or action.args.get("_terminal_submit", False)))
 
     async def _execute(self, action: Action) -> str:
         if action.kind == "orb":  # the orb lives in the UI, not in the executor

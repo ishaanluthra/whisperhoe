@@ -81,7 +81,7 @@ voice_name = "en_GB-alan-medium"
 
 The wake word can be triggered by any voice near the mic, including a video or a call. So:
 
-- With `hotkey_command` set, shell commands, shutdown/restart and Enter-in-a-terminal started by voice only run after you hold that key and say "yes". Without a hotkey (the default) they ask for a spoken "yes", which anyone near the mic could give.
+- Shell commands, shutdown/restart and Enter in a terminal are **refused by voice** by default. Set `hotkey_command = "Alt_R"` to allow them with Right Alt + "yes", or `handsfree_risky = true` to allow a spoken "yes" (anyone near the mic could give it).
 - In conversation mode everything heard is treated as a command until "bye-bye", including speech from videos; misheard chatter is shown but not spoken back.
 - Closing apps or windows asks first and accepts a spoken "yes" / "haan".
 - Pressing Enter (or Ctrl+M / Ctrl+J) in a terminal by voice also needs Right Alt + "yes", so typed text can't be run by someone else's voice. Hands-free dictation ends after 90 s of silence. If the focused window can't be identified it is treated as a terminal; add others with `terminal_classes = ["myterm"]`.
