@@ -770,7 +770,11 @@ def r_open(words, toks, low, apps):
     if dotted:
         return Action("url", f"Opening {dotted}", {"url": f"https://{dotted}"})
     app = apps.find(phrase)
+    if app and not _hit(toks, OPEN) and app[1] < 92:
+        app = None  # no "open"/"kholo": only a near-exact app name counts ("right corner" != Hot Corners)
     site = _site([norm_token(w) for w in obj])
+    if site and not _hit(toks, OPEN) and site not in [norm_token(w) for w in obj]:
+        site = None
     if app and (not site or app[1] >= 90):
         return Action("app", f"Opening {app[0].name}", {"app": app[0]})
     if site:

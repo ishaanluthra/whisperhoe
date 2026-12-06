@@ -26,6 +26,27 @@ HOTWORDS_MAX = 20
 FAILED = ("couldn't find",)
 
 
+_NOISE = {"yo", "yoyo", "hey", "hm", "hmm", "ok", "okay", "haan", "ha", "nahi", "the", "a", "and", "um",
+          "uh", "bye", "jarvis", "please", "karo", "kar", "do", "yes", "no"}
+
+
+_VERBS = {norm_phrase(w) for w in ("click", "press", "open", "kholo", "khol", "key", "on", "to", "pe",
+                                   "par", "dabao", "chalao", "lagao", "the", "ki", "hai")}
+
+
+def is_rephrase(failed_key: str, worked: str) -> bool:
+    """Only learn when the second attempt is clearly the same request said better: the failed phrase
+    has real words (not just the wake name or filler) and shares sound/words with the one that worked.
+    ("open filevox" -> "open firefox" yes; "yo yo" -> "right corner" no.)"""
+    words = [w for w in failed_key.split() if w not in _NOISE]
+    if len(words) < 2 and not (len(words) == 1 and len(words[0]) >= 6):
+        return False
+    content = lambda ws: [w for w in ws if w not in _VERBS]  # noqa: E731 - compare what, not how
+    a_words, b_words = content(words), content([w for w in norm_phrase(worked).split() if w not in _NOISE])
+    a, b = " ".join(a_words or words), " ".join(b_words or norm_phrase(worked).split())
+    return max(fuzz.token_set_ratio(a, b), fuzz.ratio(a, b)) >= 60
+
+
 def failed(message: str) -> bool:
     low = message.lower()
     return any(f in low for f in FAILED)
@@ -95,7 +116,7 @@ class Learner:
                 and not action.confirm and action.kind not in ("info", "miss")):
             old, self._miss = self._miss[0], None
             key = norm_phrase(old)
-            if key and key != norm_phrase(heard) and len(key.split()) <= 8:
+            if key and key != norm_phrase(heard) and len(key.split()) <= 8 and is_rephrase(key, heard):
                 n = self.aliases.get(key, {}).get("n", 0) + 1
                 self.aliases[key] = {"to": heard, "n": n}
                 self._save("aliases.json", self.aliases)

@@ -30,6 +30,20 @@ class LearnTest(unittest.TestCase):
         self.l.result("chrome kholo", act(), True, learn=False)
         self.assertEqual(self.l.aliases, {})
 
+    def test_junk_is_not_learned(self):
+        for miss, hit in (("yo yo", "right corner"), ("hm", "oop"), ("alt plus one", "press the enter key"),
+                          ("god", "open helium"), ("click spiderman brand new day", "click play"),
+                          ("pres the alt key", "press 1"), ("flex shrub", "click shub")):
+            self.l.result(miss, None, False)
+            self.l.result(hit, act(), True)
+        self.assertEqual(self.l.aliases, {})
+        self.l.result("open filevox", None, False)
+        self.l.result("open firefox", act(), True)
+        self.assertEqual(self.l.rewrite("open filevox"), "open firefox")
+        self.l.result("presenter", None, False)
+        self.l.result("press the enter key", act(), True)
+        self.assertEqual(self.l.rewrite("presenter"), "press the enter key")
+
     def test_unrelated_text_unchanged(self):
         self.assertEqual(self.l.rewrite("volume badhao"), "volume badhao")
 

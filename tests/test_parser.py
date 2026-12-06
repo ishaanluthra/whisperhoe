@@ -101,6 +101,8 @@ CASES = [
     ("work mode routine chalao", "routine", "'op': 'run'"),
     ("list routines", "routine", "'op': 'list'"),
     ("alt plus one", "keys", "alt+1"),
+    ("Right corner.", None, ""),
+    ("chrome", "app", "Google Chrome"),
     ("Alt+2", "keys", "alt+2"),
     ("alt three", "keys", "alt+3"),
     ("alt do dabao", "keys", "alt+2"),
@@ -137,6 +139,9 @@ class ParserTest(unittest.TestCase):
         for text, kind, needle in CASES:
             with self.subTest(text=text):
                 a = parse(text, APPS)
+                if kind is None:
+                    self.assertIsNone(a)
+                    continue
                 self.assertIsNotNone(a, "no action")
                 self.assertEqual(a.kind, kind, a)
                 self.assertIn(needle, a.desc + str(a.args), a)
