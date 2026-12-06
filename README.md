@@ -1,0 +1,78 @@
+# whisperhoe
+
+Local voice dictation and voice commands for Linux, in Hinglish (Hindi + English), with a glowing orb overlay that listens, thinks and talks back. Everything runs on your machine: no cloud, no account, no AI API.
+
+- **Dictate anywhere**: hold Caps Lock, speak, release. Your words are pasted into whatever window has focus.
+- **Do things by voice**: hold Right Alt and say what you want.
+  - `chrome kholo`, `youtube pe lofi lagao`, `python tutorial search karo`
+  - `naya tab`, `neeche scroll karo`, `volume badhao`, `agla gaana`
+  - `subscribe dabao`, `teesra connect pe click karo` (reads the screen and clicks the text you name)
+  - `chrome band karo`, `run ls -la`, `computer band karo` (risky actions ask first; answer `haan` / `nahi`)
+  - `center me aao`, `bottom left corner jao` (moves the orb)
+  - `phir se` repeats the last command; `isko band karo` closes the app it just opened
+- **Talks back** with a local neural voice, and stops the moment you start speaking.
+- **Learns from you**: if a phrase fails and you rephrase it, the original phrase works next time. Names you use often are recognised better.
+
+## How it works
+
+| Part | Tech |
+|---|---|
+| Speech to text | [faster-whisper](https://github.com/SYSTRAN/faster-whisper) `large-v3-turbo` (GPU, CPU fallback), long speech split at pauses |
+| Commands | Rule-based Hinglish parser with fuzzy and phonetic matching (no LLM) |
+| Screen clicks | [RapidOCR](https://github.com/RapidAI/RapidOCR) on the active window, loaded on demand |
+| Voice | [Piper](https://github.com/OHF-Voice/piper1-gpl) TTS, `en_GB-alan-medium` |
+| Overlay | PySide6 (Qt), cached sprites, adaptive frame rate (~2% CPU idle) |
+| Hotkeys / input | X11 `XGrabKey`, `xdotool`, `xclip` |
+
+## Requirements
+
+- Linux with **X11** (Wayland is not supported yet)
+- `xdotool`, `xclip`, `ffmpeg`, PipeWire or PulseAudio (`pactl`)
+- [uv](https://docs.astral.sh/uv/) (it installs Python 3.12 for you)
+- NVIDIA GPU recommended (works on a 4 GB GTX 1650); CPU works but is slower
+
+## Install
+
+```bash
+git clone https://github.com/ishaanluthra/whisperhoe.git
+cd whisperhoe
+uv sync
+mkdir -p ~/.local/share/whisperhoe/voices
+uv run python -m piper.download_voices en_GB-alan-medium --data-dir ~/.local/share/whisperhoe/voices
+```
+
+The Whisper model (~1.6 GB) downloads on first start.
+
+## Use
+
+```bash
+uv run whisperhoe            # start (orb appears, voice greets you)
+uv run whisperhoe stop       # quit (or right-click the orb, or hover it and click x)
+uv run whisperhoe --no-ui    # headless
+uv run whisperhoe learned    # what it has learned
+uv run whisperhoe forget all # forget it
+```
+
+Hold a hotkey to talk, or tap it once to start and again to stop.
+
+## Configure
+
+Create `~/.config/whisperhoe/config.toml`; any field of `Config` in [`src/whisperhoe/config.py`](src/whisperhoe/config.py) can be set:
+
+```toml
+hotkey_dictate = "Caps_Lock"
+hotkey_command = "Alt_R"
+model = "large-v3-turbo"   # "small" for low VRAM
+voice = true
+voice_name = "en_GB-alan-medium"
+```
+
+## Privacy
+
+Audio never leaves your computer. The learning files in `~/.local/share/whisperhoe/` hold command history (never dictated text), learned phrases and frequent names. They are plain JSON, readable only by you.
+
+## Tests
+
+```bash
+uv run python -m unittest tests.test_parser tests.test_learn tests.test_persona
+```

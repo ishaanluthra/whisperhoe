@@ -1,0 +1,43 @@
+"""Settings. Defaults live here; ~/.config/whisperhoe/config.toml overrides them."""
+
+import tomllib
+from dataclasses import dataclass, fields
+from pathlib import Path
+
+CONFIG_PATH = Path.home() / ".config" / "whisperhoe" / "config.toml"
+
+
+@dataclass
+class Config:
+    # speech to text
+    model: str = "large-v3-turbo"  # multilingual; "small" if VRAM is tight
+    language: str | None = "hi"  # Hinglish: hindi decoder + roman prompt keeps english words
+    # roman-script Hinglish prompt steers whisper to Roman output and biases vocabulary
+    prompt: str = "Kal meeting hai, report bhej dena. Theek hai bhai, main dekhta hoon."
+    # one-key hotkeys (X keysym names, optional "ctrl+" style prefixes). Caps_Lock dictates,
+    # Alt_R runs commands. Hold to talk, or tap to toggle. Caps Lock itself stops working.
+    hotkey_dictate: str = "Caps_Lock"
+    hotkey_command: str = "Alt_R"
+    confirm_timeout_s: float = 20.0
+    # spoken replies (piper TTS); voices live in ~/.local/share/whisperhoe/voices
+    voice: bool = True
+    voice_name: str = "en_GB-alan-medium"
+    tap_ms: int = 250  # release before this = toggle mode
+    # audio
+    input_device: int | str | None = None
+    preroll_s: float = 0.3  # audio kept from before the key press
+    min_speech_s: float = 0.25  # shorter clips are dropped
+    max_record_s: float = 300.0  # auto-stop a forgotten toggle after this
+    # output
+    paste: bool = True  # False = type with xdotool instead of clipboard paste
+
+
+def load() -> Config:
+    cfg = Config()
+    if CONFIG_PATH.exists():
+        data = tomllib.loads(CONFIG_PATH.read_text())
+        known = {f.name for f in fields(Config)}
+        for k, v in data.items():
+            if k in known:
+                setattr(cfg, k, v)
+    return cfg

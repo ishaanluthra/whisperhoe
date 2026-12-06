@@ -1,0 +1,42 @@
+# whisperhoe
+
+Local Hinglish voice dictation and rule-based voice commands, with a Jarvis-style orb overlay. No AI in the command path (yet): vocabulary sets plus fuzzy matching.
+
+Run with `whisperhoe` (launcher `~/.local/bin/whisperhoe` -> `uv run whisperhoe`). `whisperhoe stop` quits it. Flags: `--no-ui` (headless), `--model <name>`, `--file <16k mono wav>`. Tests: `uv run python -m unittest tests.test_parser`.
+
+## Behaviour
+- Caps Lock (hold with left pinky) = dictate: speech is pasted into the focused window (Ctrl+V, Ctrl+Shift+V in terminals), clipboard restored.
+- Right Alt = command: speech is parsed into an action. Safe actions run at once; risky ones (shell, close window/app, power) show the exact action on the orb and wait for "haan"/"nahi" spoken with the command key (times out after 20 s).
+- Both keys are single keys, one hand each: hold to talk, or tap quickly to toggle. Caps Lock stops toggling caps (use Shift). Change via `hotkey_dictate` / `hotkey_command` in config (X keysym names; Ctrl+Alt+Space is taken by another app here).
+- Overlay: always on top, never takes focus, drag to move (position saved), hover shows a close x, right-click -> Quit. Idle = small dim orb; grows while active.
+
+## Stack
+- Python 3.12 pinned via uv (system 3.14 lacks wheels).
+- STT: faster-whisper `large-v3-turbo`, language `hi` + Roman Hinglish prompt (keeps output in Roman letters, English words intact). Devanagari that still appears is romanized (`commands/text.py`). GTX 1650 4 GB, RAM tight. Do not put command-like sentences in the prompt, whisper echoes it on weak audio.
+- Silence guards in `stt.py`: peak gate and hallucination list ("Hmm.", "Thank you."). Long speech is cut at pauses into <=20 s pieces decoded independently (whisper loops into gibberish past ~60 s otherwise), with temperature fallback and a repeat collapser. `app.py` has a decode watchdog and a 300 s auto-stop so it can never stay deaf.
+- Hotkeys: python-xlib XGrabKey (X11/dwm only).
+- Overlay perf: adaptive frame rate (50 ms settled idle, 20 ms while active), dirty-rect repaints, cached glow/core sprites, cached tick paths, conical-gradient sweeps. Idle ~4% of a core, whole app ~740 MB RSS. Keep it that way: benchmark before adding draw calls.
+- Overlay: PySide6 QPainter, main thread. Backend (asyncio) runs in a thread and talks through `Bridge` signals. Window is override-redirect so dwm ignores it. No compositor on this machine, so it is a masked dark disc; with a compositor it becomes translucent automatically.
+
+## Feel (`persona.py`, overlay)
+- Persona: varied short English replies per action (spoken + shown), time-of-day greeting, context follow-ups ("phir se" repeats last safe command, "isko band karo" closes last opened app, still confirmed).
+- Orb: dark glass lens with an additive aura of three drifting colour blobs (cached sprites, palette cross-fade per state), vignette, glass highlight, rim light. Voice line while listening/speaking, comet arc while thinking, amber ring while confirming. Minimal caption pill with typewriter text. Voice placement: "center me aao", "bottom left corner jao" glides to an anchor (overlay.json fx/fy); dragging switches back to free position.
+- Budget: settled idle ~2% CPU, active ~19%. Benchmark (Bridge + Overlay, process_time per state) before adding draw calls.
+- Voice (`voice.py`): piper `en_GB-alan-medium` from ~/.local/share/whisperhoe/voices, ~0.1 s synth, phrase cache, interrupted by any hotkey press. Replies are short English lines (persona); user speaks Hinglish. State `speaking` drives the orb with TTS levels.
+
+## Learning (`learn.py`, files in `~/.local/share/whisperhoe/`)
+- Failed command + successful rephrase within 20 s -> alias (only used when the parser fails; risky/confirm actions never learned). Names you use feed whisper `hotwords`. `history.jsonl` logs commands only, never dictated text. `whisperhoe learned` lists, `whisperhoe forget <phrase|word|all>` removes.
+- Closing windows (`commands/windows.py`) sends WM_DELETE_WINDOW via Xlib (xdotool windowquit does nothing under dwm), SIGTERM fallback. It closes every window whose class/title matches, after confirmation.
+
+## Layout
+- `app.py`: state machine (loading, idle, listening, thinking, confirming, error), dictate vs command flow
+- `commands/parser.py`: Hinglish rules -> `Action`; `executor.py` runs them; `apps.py` indexes .desktop files; `text.py` romanize, normalise, phonetic skeleton
+- `screen.py` (OCR click), `overlay.py`, `hotkey.py`, `audio.py`, `stt.py`, `inject.py`, `config.py`, `__main__.py`
+- Config overrides: `~/.config/whisperhoe/config.toml` (keys = `Config` fields)
+
+## Conventions
+- Nothing blocking on the hotkey path or the Qt thread; transcription and execution use the executor.
+- New command = a rule in `parser.py` + a case in `tests/test_parser.py`. Anything destructive sets `confirm=True`.
+- Browser control is keyboard shortcuts on the focused browser (xdotool), not Playwright.
+- Screen interaction: "subscribe dabao", "teesra connect pe click karo" OCR the active window (`screen.py`, RapidOCR on ONNX, loads on first use, unloads after 90 s), fuzzy-match the spoken text and click it. Needs visible text: video thumbnails and icons are not matched. ~2 s per command.
+- Keep `PROGRESS.md` current.
