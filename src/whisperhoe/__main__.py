@@ -1,6 +1,6 @@
 import argparse
 import asyncio
-import atexit
+import fcntl
 import os
 import signal
 import sys
@@ -12,23 +12,57 @@ import numpy as np
 from . import config
 from .app import App
 
-PIDFILE = os.path.join(os.environ.get("XDG_RUNTIME_DIR", "/tmp"), "whisperhoe.pid")
+# per-user private dir only (never shared /tmp): XDG_RUNTIME_DIR or ~/.local/state
+STATE_DIR = os.environ.get("XDG_RUNTIME_DIR") or os.path.expanduser("~/.local/state/whisperhoe")
+PIDFILE = os.path.join(STATE_DIR, "whisperhoe.pid")
+_lock_fd: int | None = None  # held for the life of the process; the kernel drops it on exit
 
 
-def _alive(pid: int) -> bool:
+def _open_pidfile() -> int:
+    os.makedirs(STATE_DIR, mode=0o700, exist_ok=True)
+    return os.open(PIDFILE, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+
+
+def _acquire_lock() -> bool:
+    """Single-instance lock (flock). False if another instance holds it."""
+    global _lock_fd
+    fd = _open_pidfile()
     try:
-        os.kill(pid, 0)
-        return True
-    except OSError:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        os.close(fd)
         return False
+    os.fchmod(fd, 0o600)  # also fixes a file left by an older version
+    os.ftruncate(fd, 0)
+    os.write(fd, str(os.getpid()).encode())
+    _lock_fd = fd
+    return True
 
 
 def _running_pid() -> int | None:
+    """PID of the live instance, verified: lock held, our uid, and really whisperhoe."""
     try:
-        pid = int(open(PIDFILE).read())
-    except (OSError, ValueError):
+        fd = _open_pidfile()
+    except OSError:
         return None
-    return pid if _alive(pid) else None
+    try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            return None  # nobody holds the lock: not running
+        except BlockingIOError:
+            pass
+        pid = int(os.read(fd, 32) or b"0")
+    except ValueError:
+        return None
+    finally:
+        os.close(fd)
+    try:
+        if os.stat(f"/proc/{pid}").st_uid != os.getuid():
+            return None
+        with open(f"/proc/{pid}/cmdline", "rb") as f:
+            return pid if b"whisperhoe" in f.read() else None
+    except OSError:
+        return None
 
 
 def _transcribe_file(cfg, path: str):
@@ -129,11 +163,8 @@ def main():
     if args.file:
         return _transcribe_file(cfg, args.file)
 
-    if _running_pid():
+    if not _acquire_lock():
         sys.exit("already running (whisperhoe stop to quit it)")
-    with open(PIDFILE, "w") as f:
-        f.write(str(os.getpid()))
-    atexit.register(lambda: os.path.exists(PIDFILE) and os.remove(PIDFILE))
 
     (_run_headless if args.no_ui else _run_overlay)(cfg)
 
