@@ -124,9 +124,21 @@ def r_shell(words, toks, low, apps):
     return Action("shell", f"{'Risky! ' if risky else ''}Run {cmd}?", {"cmd": cmd}, confirm=True)
 
 
+_raw_words: list[str] = []  # the current utterance with punctuation intact (set by parse)
+
+POLITE = _n("please", "can", "could", "you", "will", "would", "jarvis", "hey", "zara", "now", "ab")
+
+
 def r_type(words, toks, low, apps):
-    if toks[0] in TYPE:
-        text = " ".join(words[1:])
+    """'type hello world' / 'hello world likho' types it; 'type' alone types the next sentence."""
+    lead = 0
+    while lead < len(toks) - 1 and toks[lead] in POLITE:
+        lead += 1
+    if toks[lead] in TYPE:
+        raw = _raw_words if len(_raw_words) == len(words) else words
+        text = " ".join(raw[lead + 1:]).strip()
+        if not text or all(t in FILLER for t in toks[lead + 1:]):
+            return Action("session", "Go ahead", {"name": "type_once"})
     else:
         end = len(toks)
         while end and toks[end - 1] in FILLER:
@@ -590,8 +602,11 @@ RULES = (r_shell, r_session, r_type, r_info, r_power, r_volume, r_media, r_windo
 
 def parse(text: str, apps) -> Action | None:
     text = romanize(text).strip()
-    words = [w.strip(".,!?;:\"'()[]") for w in text.split()]
-    words = [w for w in words if w]
+    global _raw_words
+    pairs = [(w, w.strip(".,!?;:\"'()[]")) for w in text.split()]
+    pairs = [(r, w) for r, w in pairs if w]
+    _raw_words = [r for r, _ in pairs]
+    words = [w for _, w in pairs]
     if not words:
         return None
     toks = [norm_token(w) for w in words]

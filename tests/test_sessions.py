@@ -23,6 +23,7 @@ class SessionTest(unittest.TestCase):
         self.app = App(cfg)
         self.app.learn = Learner(Path(tempfile.mkdtemp()))
         self.app.persona = Persona()
+        self.app.stt = mock.Mock()
         self.app.apps = AppIndex([DesktopApp("Google Chrome", ["/usr/bin/chrome"], ["Google Chrome"])])
         patches = [
             mock.patch.object(app_mod, "type_text", lambda text, paste=True: self.typed.append(text)),
@@ -51,6 +52,14 @@ class SessionTest(unittest.TestCase):
         self.assertEqual(keys[0], {"keys": ["Return"]})
         self.assertEqual(keys[1], {"keys": ["BackSpace"], "repeat": 4})  # "galat" removed "next"
         self.assertIsNone(a.session)
+
+    def test_type_once(self):
+        a = self.app
+        self.go(a._start_session("type_once"))
+        self.assertEqual(a.session, "type_once")
+        a.session = None  # what _process does before typing
+        self.go(a._type("Kal meeting hai"))
+        self.assertEqual(self.typed, ["Kal meeting hai"])
 
     def test_grid_zoom_and_click(self):
         a = self.app

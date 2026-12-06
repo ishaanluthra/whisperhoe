@@ -180,6 +180,8 @@ class App:
             lst.hold()
         elif self.session == "dictation":
             lst.capture(None, self.cfg.dictation_silence_s)
+        elif self.session == "type_once":
+            lst.capture(8.0, self.cfg.dictation_silence_s + 0.3)
         elif self.session:
             lst.capture(self.cfg.session_timeout_s, 0.6)
         elif self.pending:
@@ -213,7 +215,9 @@ class App:
 
     def _capture_timeout(self):
         self.capturing = False
-        if self.session in ("grid", "numbers"):
+        if self.session == "type_once":
+            self._end_session("Nothing to type.")
+        elif self.session in ("grid", "numbers"):
             self._end_session("Closed.")
         elif self.pending:
             self.pending = None
@@ -288,6 +292,9 @@ class App:
                     self.ui.note("", "Didn't catch that.", 2)
             elif self.session == "dictation":
                 await self._dictate_more(text)
+            elif self.session == "type_once":
+                self.session = None
+                await self._type(text)
             elif self.session:
                 await self._pick(text)
             elif self.mode == "dictate":
@@ -418,7 +425,11 @@ class App:
     async def _start_session(self, name: str):
         from . import screen
 
-        if name == "dictation":
+        if name == "type_once":
+            self.session = "type_once"
+            self.ui.note("Type", "Go ahead, I'll type your next sentence.", 0)
+            self.say("Go ahead.")
+        elif name == "dictation":
             self.session, self.last_typed = "dictation", ""
             self._dict_started, self._after_break = False, True
             self.ui.note("Dictation", "Typing everything you say. “Stop dictation” to end.", 0)

@@ -3,6 +3,7 @@
 Local voice dictation and voice commands for Linux, in Hinglish (Hindi + English), with a glowing orb overlay that listens, thinks and talks back. Everything runs on your machine: no cloud, no account, no AI API.
 
 - **Hands-free**: say **"Hey Jarvis"**, then your command. No keys needed (hotkeys still work: hold Caps Lock to dictate, Right Alt for a command).
+- **Type by voice**: "Hey Jarvis, type see you at 5" types it; "Hey Jarvis, type" then speak types your next sentence.
 - **Dictation mode**: "start dictation" types everything you say until "stop dictation". "new line", "full stop", "delete last word" and "galat" (undo) edit as you go.
 - **Click anything**: "show grid" puts a numbered 3x3 grid on screen (say numbers to zoom, then "click"); "show numbers" labels every readable button and link ("7").
 - **Keyboard and windows**: "press control shift t", "alt tab", "workspace 3", "next window", "window maximize karo", "chrome pe jao".
