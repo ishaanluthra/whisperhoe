@@ -420,6 +420,7 @@ KEYNAMES = {
     "insert": "Insert", "pageup": "Prior", "pagedown": "Next",
 }
 MODIFIERS = {"ctrl", "shift", "alt", "super"}
+KEY_DIGITS = {w: str(n) for w, n in NUMBER_WORDS.items() if n <= 9} | {"zero": "0", "shunya": "0"}
 PRESS = _n("press", "dabao", "daba", "hit", "dbao")
 KEY_GLUE = _n("plus", "key", "keys", "button", "aur", "and", "then")
 
@@ -430,6 +431,12 @@ def r_keys(words, toks, low, apps):
     joined = " ".join(parts).replace("page up", "pageup").replace("page down", "pagedown")
     parts = joined.split()
     pressing = any(norm_token(p) in PRESS for p in parts)
+    # spoken digits ("alt plus one", "alt do"): "do" is 2 only right after a modifier or "plus"
+    for i, p in enumerate(parts):
+        if p == "do" and i and (KEYNAMES.get(parts[i - 1]) in MODIFIERS or parts[i - 1] == "plus"):
+            parts[i] = "2"
+        elif p in KEY_DIGITS:
+            parts[i] = KEY_DIGITS[p]
     rest = [p for p in parts if norm_token(p) not in PRESS | FILLER | KEY_GLUE]
     if not rest or len(rest) > 4:
         return None
