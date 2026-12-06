@@ -148,8 +148,16 @@ class App:
         self.stt.hotwords = self.learn.hotwords()
         print(f"[stt] {self.cfg.model} on {self.stt.device}; {len(self.apps.apps)} apps indexed")
 
-        self.rec = Recorder(self._on_level, self.cfg.input_device, self.cfg.preroll_s,
-                            on_block=self._tap)
+        device = self.cfg.input_device
+        if device is None and self.cfg.echo_cancel:
+            from . import echo
+
+            source = await run(None, echo.start)
+            if source:  # record the cleaned mic: speakers, videos and our own voice are removed
+                os.environ["PULSE_SOURCE"] = source
+                device = "pulse"
+                print(f"[audio] echo cancellation on ({source})")
+        self.rec = Recorder(self._on_level, device, self.cfg.preroll_s, on_block=self._tap)
         self.rec.open()
         bindings = {n: k for n, k in (("dictate", self.cfg.hotkey_dictate),
                                       ("command", self.cfg.hotkey_command)) if k}
@@ -432,6 +440,9 @@ class App:
             retry = commands.parse(alt, self.apps) if alt != text else None
             if retry and retry.kind != "miss":
                 action, via_alias = retry, True
+        if action is None and self.conversing and self.source == "voice":
+            await self._type(text)  # not a command: in conversation, just type what was said
+            return
         if action is not None and action.kind == "session":
             await self._start_session(action.args["name"])
             return

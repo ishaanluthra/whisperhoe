@@ -28,8 +28,8 @@ class Config:
     wake_word: str = ""  # optional openWakeWord model, e.g. "hey_jarvis"
     wake_threshold: float = 0.5
     wake_name: str = "yoyo"  # say this, then your command (checked by a tiny CPU model)
-    command_silence_s: float = 0.8  # pause that ends a spoken command
-    dictation_silence_s: float = 0.7  # pause that ends one dictated sentence
+    command_silence_s: float = 1.4  # pause that ends a spoken command (longer = fewer cut-offs)
+    dictation_silence_s: float = 1.2  # pause that ends one dictated sentence
     session_timeout_s: float = 20.0  # grid / numbers close after this long without a word
     dictation_idle_s: float = 90.0  # hands-free dictation ends after this much silence
     # shell and power commands started by voice need Right Alt + "yes" to confirm, so audio
@@ -39,6 +39,7 @@ class Config:
     wm_mod: str = "alt"  # window manager modifier (dwm default MODKEY = Mod1/Alt)
     # audio
     input_device: int | str | None = None
+    echo_cancel: bool = True  # remove the computer's own sound from the mic (PipeWire WebRTC AEC)
     preroll_s: float = 0.3  # audio kept from before the key press
     min_speech_s: float = 0.25  # shorter clips are dropped
     max_record_s: float = 300.0  # auto-stop a forgotten toggle after this

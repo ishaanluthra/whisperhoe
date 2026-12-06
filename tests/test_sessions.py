@@ -146,6 +146,15 @@ class SessionTest(unittest.TestCase):
         self.assertEqual([x.kind for x in self.ran], ["volume", "keys"])
         self.assertFalse(a.conversing)
 
+    def test_conversation_types_non_commands(self):
+        a = self.app
+        a.listener = None
+        a.conversing, a.source = True, "voice"
+        a.stt.transcribe = lambda audio: "kal subah meeting hai, yaad rakhna"
+        self.go(a._process(np.zeros(16000, np.float32), "voice"))
+        self.assertEqual(self.typed, ["kal subah meeting hai, yaad rakhna"])
+        self.assertTrue(a.conversing)
+
     def test_screen_click_one_match_presses_it(self):
         a = self.app
         found = [screen.Target(100, 100, 40, 20, "Subscribe")]

@@ -3,6 +3,7 @@
 Local voice dictation and voice commands for Linux, in Hinglish (Hindi + English), with a glowing orb overlay that listens, thinks and talks back. Everything runs on your machine: no cloud, no account, no AI API.
 
 - **Hands-free conversation**: say **"Yoyo"** or **"Wake up yoyo"** and it keeps listening and doing every command you say until you say **"bye-bye"**. No keys are grabbed, so all your keyboard shortcuts keep working (optional hotkeys: `hotkey_dictate = "Caps_Lock"`, `hotkey_command = "Alt_R"`).
+- **Hears you, not your computer**: PipeWire's echo canceller removes whatever your speakers play (videos, music, its own voice) from the mic (`echo_cancel = true`). In conversation mode, anything that isn't a command is typed.
 - **Type by voice**: "Yoyo, type see you at 5" types it; "Yoyo, type" then speak types your next sentence.
 - **Dictation mode**: "start dictation" types everything you say until "stop dictation". "new line", "full stop", "delete last word" and "galat" (undo) edit as you go.
 - **Click anything, in any app**: say what it says ("click subscribe", "play bugatti vs tesla", "skip intro dabao"), or its position ("teesra video", "last movie"). "show numbers" puts a number on every text, picture and icon on screen ("7"); "show grid" gives a zoomable 3x3 grid for anything else.
