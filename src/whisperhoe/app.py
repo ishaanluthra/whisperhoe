@@ -58,6 +58,68 @@ def _is_bye(text: str) -> bool:
 
 
 ROUTINES = Path.home() / ".config" / "whisperhoe" / "routines.json"
+_SENDING = ("send", "submit", "post", "delete", "remove", "buy", "pay", "order", "confirm", "publish",
+            "tweet", "reply", "bhejo", "share", "checkout")
+
+
+_JOINERS = {"and", "then", "phir", "fir", "baad", "after", "also", "plus"}
+
+
+def _is_compound(text: str) -> bool:
+    """Long or multi-step requests ("open youtube and play lofi", "reply that I'll be late")."""
+    words = [w.strip(".,!?").lower() for w in romanize(text).split()]
+    return len(words) >= 8 or bool(_JOINERS & set(words[1:]))
+
+
+def _plan_is_risky(steps: list[dict]) -> bool:
+    """Would this plan send, submit, delete or buy something? Then the user confirms first."""
+    typed = any(s["action"] == "type" for s in steps)
+    for s in steps:
+        v = s["value"].lower()
+        if s["action"] == "click" and any(w in v for w in _SENDING):
+            return True
+        if s["action"] == "keys" and typed and submits_line([s["value"]]):
+            return True
+    return False
+
+
+def _plan_summary(steps: list[dict]) -> str:
+    words = {"type": "type", "keys": "press", "click": "click", "open_url": "open", "open_app": "open",
+             "command": "", "say": "say", "wait": ""}
+    parts = [f"{words[s['action']]} {s['value'][:40]}".strip() for s in steps
+             if s["action"] not in ("wait", "say")]
+    return ("I'll " + ", then ".join(parts) + ". Okay?") if parts else "Okay?"
+
+
+def _brain_context(include_screen: bool) -> str:
+    """What the brain may know about the screen: window, visible labels, text, selection."""
+    import subprocess
+
+    def run(*cmd):
+        try:
+            return subprocess.run(cmd, capture_output=True, text=True, timeout=2).stdout.strip()
+        except (OSError, subprocess.TimeoutExpired):
+            return ""
+
+    lines = [f"Time: {time.strftime('%A %d %B %Y, %-I:%M %p')}",
+             f"Focused window: {run('xdotool', 'getactivewindow', 'getwindowname')} "
+             f"({run('xdotool', 'getactivewindow', 'getwindowclassname')})"]
+    if include_screen:
+        try:
+            from . import a11y
+
+            labels = list(dict.fromkeys(e.name for e in a11y.elements()))[:80]
+            text = a11y.window_text(3000)
+        except Exception:  # noqa: BLE001 - no accessibility: the brain just knows less
+            labels, text = [], ""
+        if labels:
+            lines.append("Visible items: " + " | ".join(labels))
+        if text:
+            lines.append("Window text:\n" + text)
+        sel = run("xclip", "-o", "-selection", "primary")[:1500]
+        if sel:
+            lines.append("Selected text:\n" + sel)
+    return "\n".join(lines)
 
 
 def _answer(args: dict) -> str:
@@ -115,6 +177,7 @@ class App:
         self.speaking = False
         self.busy = False  # transcribing / acting
         self.listener = None
+        self.brain = None
         self.voice = None
         self.last_typed = ""
         self._dict_started = False
@@ -142,6 +205,9 @@ class App:
         self.apps = await run(None, commands.AppIndex)
         self.learn = Learner()
         self.persona = Persona()
+        from .brain import Brain
+
+        self.brain = Brain(self.cfg.brain_url, self.cfg.brain_model) if self.cfg.brain else None
         parser.WM_MOD = self.cfg.wm_mod
         try:  # apps publish their buttons (for exact, instant clicks) once this flag is on
             from . import a11y
@@ -463,12 +529,16 @@ class App:
             elif ans == "yes":
                 msg = await self._execute(action)
                 self.learn.log(action.desc, action.desc, not failed(msg))  # risky: logged, not learned
-                label, caption, spoken = self.persona.ran(action, msg)
-                self.ui.note(label, caption, 4)
-                self.say(spoken)
+                if action.kind != "plan":  # a plan already spoke for itself
+                    label, caption, spoken = self.persona.ran(action, msg)
+                    self.ui.note(label, caption, 4)
+                    self.say(spoken)
             else:
                 self.ui.note("Cancel", "Okay, cancelled.", 2.5)
                 self.say("Okay, cancelled.")
+            return
+        if self.brain and self.brain.ready and _is_compound(text):
+            await self._ask_brain(text)  # several steps or a long request: the brain plans it
             return
         action, via_alias = (self.persona.resolve(text) or self._routine_named(text)
                              or commands.parse(text, self.apps)), False
@@ -477,6 +547,9 @@ class App:
             retry = commands.parse(alt, self.apps) if alt != text else None
             if retry and retry.kind != "miss":
                 action, via_alias = retry, True
+        if (action is None or action.kind == "miss") and self.brain and self.brain.ready:
+            await self._ask_brain(text)  # the rules don't know this one: let the brain plan it
+            return
         if action is None and self.conversing and self.source == "voice":
             await self._type(text)  # not a command: in conversation, just type what was said
             return
@@ -547,6 +620,8 @@ class App:
             return action.desc
         if action.kind == "screen":
             return await self._screen_click(action)
+        if action.kind == "plan":
+            return await self._run_plan(action.args["steps"])
         if action.kind in ("timer", "timer_cancel", "timer_status"):
             return self._timer(action)
         if action.kind == "routine":
@@ -587,6 +662,66 @@ class App:
         await asyncio.sleep(0.2)  # let the outline show what is about to be clicked
         await self._run(screen.activate, t, a.get("button", 1), a.get("count", 1))
         return f"Clicked {t.label[:40]}"
+
+    # ---- brain -----------------------------------------------------------------------------------
+    async def _ask_brain(self, text: str):
+        self.ui.note("Thinking", "\u2026", 0)
+        ctx = await self._run(_brain_context, self.cfg.brain_screen)
+        try:
+            steps = await asyncio.wait_for(self._run(self.brain.plan, text, ctx), 25)
+        except asyncio.TimeoutError:
+            steps = [{"action": "say", "value": "That took too long, sorry."}]
+        if not steps:
+            self.ui.note("", self.persona.huh(), 3)
+            return
+        if _plan_is_risky(steps):  # it would send/submit/delete something: ask first
+            await self._dispatch(Action("plan", _plan_summary(steps), {"steps": steps}, confirm=True), text)
+            return
+        await self._run_plan(steps)
+
+    async def _run_plan(self, steps: list[dict]) -> str:
+        """Carry out brain steps with the same safety rules as spoken commands."""
+        said = ""
+        for step in steps:
+            kind, value = step["action"], step["value"].strip()
+            if kind == "say":
+                said = value
+                self.ui.note("", value, 6)
+                self.say(value)
+            elif kind == "type":
+                await self._run(type_text, value, self.cfg.paste, True)  # brain text keeps its formatting
+            elif kind == "keys":
+                if submits_line([value]) and not self.cfg.handsfree_risky and await self._run(is_terminal):
+                    self.ui.note("Blocked", "I won't press Enter in a terminal.", 4)
+                    break
+                await self._run(commands.run, Action("keys", f"Press {value}", {"keys": value.split()}))
+            elif kind == "click":
+                await self._screen_click(Action("screen", f"Click {value}", {"target": value, "nth": 1}))
+                if self.session:  # it asked "which one?": the user picks, the plan stops here
+                    break
+            elif kind == "open_url" and value.startswith(("https://", "http://")):
+                await self._run(commands.run, Action("url", "Open", {"url": value}))
+            elif kind in ("open_app", "command"):
+                act = commands.parse(value if kind == "command" else f"{value} kholo", self.apps)
+                if act is None or act.kind in ("miss", "plan", "undo", "routine"):
+                    continue
+                if act.confirm:  # shell, power, closing things: never on the brain's say-so
+                    self.ui.note("Skipped", f"I won't do that automatically: {act.desc}", 4)
+                    continue
+                if act.kind == "session":
+                    await self._start_session(act.args["name"])
+                    break
+                await self._execute(act)
+            elif kind == "wait":
+                try:
+                    await asyncio.sleep(min(5.0, max(0.2, float(value or 1))))
+                except ValueError:
+                    await asyncio.sleep(1)
+            await asyncio.sleep(0.25)
+        if not said:
+            self.ui.note("Done", _plan_summary(steps).removesuffix("?"), 3)
+            self.say("Done.")
+        return said or "Done."
 
     # ---- timers and reminders ----------------------------------------------------------------
     def _timer(self, action: Action) -> str:

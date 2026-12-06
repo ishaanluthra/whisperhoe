@@ -31,6 +31,7 @@ Local voice dictation and voice commands for Linux, in Hinglish (Hindi + English
 | Speech to text | [faster-whisper](https://github.com/SYSTRAN/faster-whisper) `large-v3-turbo` (GPU, CPU fallback), long speech split at pauses |
 | Commands | Rule-based Hinglish parser with fuzzy and phonetic matching (no LLM) |
 | Screen clicks | Accessibility tree (AT-SPI) first: instant, exact, knows icon names; [RapidOCR](https://github.com/RapidAI/RapidOCR) text + OpenCV tile/icon detection as fallback. Chromium-based browsers need `--force-renderer-accessibility` |
+| Brain (optional) | Any OpenAI-compatible chat API with tool calling (default Groq `llama-3.3-70b-versatile`), planning with whisperhoe's own actions |
 | Voice | [Piper](https://github.com/OHF-Voice/piper1-gpl) TTS, `en_GB-alan-medium` |
 | Overlay | PySide6 (Qt), cached sprites, adaptive frame rate (~2% CPU idle) |
 | Hotkeys / input | X11 `XGrabKey`, `xdotool`, `xclip` |
@@ -82,6 +83,20 @@ voice = true
 voice_name = "en_GB-alan-medium"
 ```
 
+## The brain (optional, online)
+
+Requests the local rules don't understand, and long or multi-step ones, can go to an online model that plans them with whisperhoe's own actions: "open youtube, search lofi and play the third video", "reply that I'll be there by 8", "summarise this page", "france ki capital kya hai", "make this more polite".
+
+1. Create a free API key at https://console.groq.com/keys (or use any OpenAI-compatible API via `brain_url` / `brain_model`).
+2. Save it so only you can read it:
+   ```bash
+   mkdir -p ~/.config/whisperhoe && install -m 600 /dev/null ~/.config/whisperhoe/brain_key && nano ~/.config/whisperhoe/brain_key
+   ```
+   (or set `GROQ_API_KEY` in your environment)
+3. Restart whisperhoe.
+
+What is sent: only those requests, plus the focused window's title, visible labels, readable text and selected text (`brain_screen = false` to stop sending screen text). Plans that would send, submit, delete or buy something ask you first; the brain can never run shell, power or close commands.
+
 ## Safety
 
 The wake word can be triggered by any voice near the mic, including a video or a call. So:
@@ -98,7 +113,7 @@ The mic is always open for the wake word, but audio never leaves your computer. 
 ## Tests
 
 ```bash
-uv run python -m unittest tests.test_parser tests.test_learn tests.test_persona tests.test_listen tests.test_sessions
+uv run python -m unittest tests.test_parser tests.test_learn tests.test_persona tests.test_listen tests.test_sessions tests.test_brain
 ```
 
 ## License

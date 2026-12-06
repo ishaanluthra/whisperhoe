@@ -152,7 +152,7 @@ def r_type(words, toks, low, apps):
 
 def r_info(words, toks, low, apps):
     now = datetime.now()
-    if _hit(toks, _n("time", "samay", "waqt", "baje")):
+    if _hit(toks, _n("time", "samay", "waqt")) or ("baje" in toks and _hit(toks, _n("kitne", "kya"))):
         return Action("info", now.strftime("It's %-I:%M %p"))
     if _hit(toks, _n("date", "tarikh", "tareekh", "din")):
         return Action("info", now.strftime("Today is %A, %-d %B %Y"))

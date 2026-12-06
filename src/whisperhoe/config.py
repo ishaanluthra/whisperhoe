@@ -46,6 +46,11 @@ class Config:
     # output
     paste: bool = True  # False = type with xdotool instead of clipboard paste
     plain_text: bool = True  # typed text: lowercase, no punctuation (False = as transcribed)
+    # optional online brain for requests the rules can't handle (needs an API key, see README)
+    brain: bool = True  # only used once a key exists
+    brain_url: str = "https://api.groq.com/openai/v1/chat/completions"
+    brain_model: str = "llama-3.3-70b-versatile"
+    brain_screen: bool = True  # send the focused window's labels/text with each brain request
     # proactive
     speak_notifications: bool = True  # read desktop notifications aloud
     battery_alerts: bool = True  # warn at 15% and 5% while unplugged

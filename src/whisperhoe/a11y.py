@@ -110,6 +110,31 @@ def elements() -> list[Element]:
     return found
 
 
+def window_text(max_chars: int = 4000) -> str:
+    """Readable text of the focused window (headings, paragraphs, labels), for the brain."""
+    pid = _active_pid()
+    app = _app_for(pid) if pid else None
+    root = _active_frame(app) if app else None
+    if root is None:
+        return ""
+    out, queue, seen, total, t0 = [], [root], set(), 0, time.monotonic()
+    while queue and total < max_chars and len(seen) < NODE_LIMIT and time.monotonic() - t0 < TIME_BUDGET_S:
+        node = queue.pop(0)
+        try:
+            if not node.get_state_set().contains(Atspi.StateType.SHOWING):
+                continue
+            name = " ".join((node.get_name() or "").split())
+            if name and name not in seen:
+                seen.add(name)
+                out.append(name)
+                total += len(name) + 1
+            queue.extend(c for c in (node.get_child_at_index(i) for i in range(node.get_child_count()))
+                         if c is not None)
+        except GLib.Error:
+            continue
+    return "\n".join(out)[:max_chars]
+
+
 def press(el: Element) -> bool:
     """Activate through the app's own action (no mouse). False if it has none."""
     try:
