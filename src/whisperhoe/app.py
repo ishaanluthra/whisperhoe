@@ -119,11 +119,12 @@ class App:
                 soon = self.loop.call_soon_threadsafe
                 self.listener = await run(None, lambda: Listener(
                     self.cfg.wake_word, self.cfg.wake_threshold,
-                    on_wake=lambda: soon(self._wake),
+                    on_wake=lambda already=False: soon(self._wake, already),
                     on_utterance=lambda a: soon(self._heard, a),
                     on_timeout=lambda: soon(self._capture_timeout),
                     spot_word=self.cfg.wake_name or None,
-                    on_named=lambda a: soon(self._named, a)))
+                    on_named=lambda a: soon(self._named, a),
+                    command_silence_s=self.cfg.command_silence_s))
                 self.listener.start()
             except Exception as exc:  # noqa: BLE001 - hotkeys still work
                 print(f"[wake] off: {exc!r}")
@@ -223,19 +224,23 @@ class App:
         self._arm()
 
     # ---- hands-free ------------------------------------------------------------------------
-    def _wake(self):
+    def _wake(self, already: bool = False):
+        """already=True: the listener is capturing (spotted name), just show it."""
         if self.hotkey_live or self.busy or self.session or self.pending:
+            if already and self.listener:
+                self.listener.hold()
             self._arm()
             return
-        from .voice import chime
-
         if self.voice:
             self.voice.stop()
-        chime()
         self.mode, self.capturing = "command", True
         self._set("listening")
-        self.ui.note("Listening", "Say a command…", 0)
-        self.listener.capture(5.0, self.cfg.command_silence_s, skip_s=0.15)
+        self.ui.note("Listening", "Say a command\u2026", 0)
+        if not already:
+            from .voice import chime
+
+            chime()
+            self.listener.capture(5.0, self.cfg.command_silence_s, skip_s=0.15)
 
     def _named(self, audio: np.ndarray):
         """The spotter thinks this starts with the wake name: confirm with the accurate model."""

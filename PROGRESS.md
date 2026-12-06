@@ -30,6 +30,9 @@
 - Wake word is now "yoyo" (two-stage: tiny gate + main confirm), tested with 3 synthetic voices and 8 negatives
 - Click anything: title matching, Nth video/tile, play-on-screen, icons in numbers mode (tested on a real YouTube page)
 
+- Wake latency fix: bare "yoyo" starts capture in ~150-350 ms with no second check, words said right after are kept; spotter on GPU, CT2 threads passive
+- Fixed click crash "X" (negative window coordinates when the orb or a window is partly off-screen)
+
 ## Not verified yet
 - Accuracy on your real Hinglish voice (only robotic espeak audio tested)
 - Command mode end to end by voice (parser tested as text only)

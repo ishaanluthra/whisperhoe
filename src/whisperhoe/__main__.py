@@ -9,8 +9,11 @@ import wave
 
 import numpy as np
 
-from . import config
-from .app import App
+# CTranslate2's CPU threads busy-wait between jobs by default; let them sleep instead
+os.environ.setdefault("OMP_WAIT_POLICY", "PASSIVE")
+
+from . import config  # noqa: E402
+from .app import App  # noqa: E402
 
 # per-user private dir only (never shared /tmp): XDG_RUNTIME_DIR or ~/.local/state
 STATE_DIR = os.environ.get("XDG_RUNTIME_DIR") or os.path.expanduser("~/.local/state/whisperhoe")

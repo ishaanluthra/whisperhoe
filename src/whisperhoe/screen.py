@@ -55,7 +55,14 @@ def _geometry(window: str | None = None) -> dict[str, int]:
     cmd = (["getwindowgeometry", "--shell", window] if window
            else ["getactivewindow", "getwindowgeometry", "--shell"])
     out = subprocess.run(["xdotool", *cmd], capture_output=True, text=True, timeout=3).stdout
-    return {k: int(v) for k, _, v in (ln.partition("=") for ln in out.split()) if v.isdigit()}
+    geo = {}
+    for line in out.split():
+        key, _, val = line.partition("=")
+        try:
+            geo[key] = int(val)  # windows partly off-screen have negative X / Y
+        except ValueError:
+            pass
+    return geo
 
 
 def _grab(x: int, y: int, w: int, h: int) -> np.ndarray:
@@ -197,15 +204,21 @@ def _overlay_rect() -> tuple[int, int, int, int] | None:
     """Our own orb, so its caption is never mistaken for a button."""
     ids = subprocess.run(["xdotool", "search", "--class", "^whisperhoe$"],
                          capture_output=True, text=True, timeout=3).stdout.split()
-    rects = [g for i in ids if (g := _geometry(i)) and g.get("WIDTH", 0) > 50]
+    rects = [g for i in ids if (g := _geometry(i)) and g.get("WIDTH", 0) > 50 and "X" in g and "Y" in g]
     g = rects[0] if rects else None
     return (g["X"], g["Y"], g["WIDTH"], g["HEIGHT"]) if g else None
 
 
 def _active_shot() -> tuple[np.ndarray, int, int]:
     """Screenshot of the active window with our orb blanked out, plus its screen offset."""
+    sw, sh = screen_size()
     g = _geometry()
-    x, y, w, h = g["X"], g["Y"], g["WIDTH"], g["HEIGHT"]
+    x, y, w, h = 0, 0, sw, sh  # no usable active window: use the whole screen
+    if {"X", "Y", "WIDTH", "HEIGHT"} <= g.keys():
+        x0, y0 = max(0, g["X"]), max(0, g["Y"])  # only the part that is actually on screen
+        x1, y1 = min(sw, g["X"] + g["WIDTH"]), min(sh, g["Y"] + g["HEIGHT"])
+        if x1 - x0 >= 50 and y1 - y0 >= 50:
+            x, y, w, h = x0, y0, x1 - x0, y1 - y0
     img = _grab(x, y, w, h)
     ov = _overlay_rect()
     if ov:

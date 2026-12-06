@@ -104,7 +104,11 @@ class Spotter(threading.Thread):
         # an example sentence teaches tiny the made-up word ("Young you" without it)
         self.prompt = f"{word.capitalize()}, open YouTube."
         self.on_hit = on_hit  # on_hit(audio)
-        self.model = WhisperModel("tiny.en", device="cpu", compute_type="int8", cpu_threads=2)
+        try:  # GPU: ~40 ms per check and no CPU load; CPU only as a fallback
+            self.model = WhisperModel("tiny.en", device="cuda", compute_type="int8_float16")
+        except Exception:  # noqa: BLE001
+            self.model = WhisperModel("tiny.en", device="cpu", compute_type="int8", cpu_threads=2)
+        list(self.model.transcribe(np.zeros(SAMPLE_RATE, np.float32), language="en")[0])  # warm up
         self.q: queue.Queue[np.ndarray] = queue.Queue(maxsize=4)
 
     def submit(self, audio: np.ndarray):
@@ -130,8 +134,11 @@ class Spotter(threading.Thread):
 
 
 class Listener(threading.Thread):
+    BARE_S = 1.7  # a spotted utterance this short is just the name: start listening at once
+    SEG_SILENCE_S = 0.35  # pause that ends an ambient utterance for the spotter
+
     def __init__(self, wake_word: str, threshold: float, on_wake, on_utterance, on_timeout,
-                 spot_word: str | None = None, on_named=None):
+                 spot_word: str | None = None, on_named=None, command_silence_s: float = 0.8):
         super().__init__(daemon=True, name="listener")
         self.model = None  # optional wake-word model (e.g. "hey_jarvis"); "" = spotter only
         if wake_word:
@@ -150,8 +157,10 @@ class Listener(threading.Thread):
         self._lock = threading.Lock()
         self._pcm = np.zeros(0, np.int16)
         self._cooldown = 0.0
+        self.command_silence_s = command_silence_s
         self.seg = Endpointer()  # cuts ambient speech into utterances for the spotter
-        self.seg.arm(None, silence_s=0.5, max_s=8.0)
+        self.seg.arm(None, silence_s=self.SEG_SILENCE_S, max_s=8.0)
+        self._post: list[np.ndarray] = []  # audio since the last spotter submission
         self.spotter = Spotter(spot_word, self._spotted) if spot_word else None
         if self.spotter:
             self.spotter.start()
@@ -197,20 +206,44 @@ class Listener(threading.Thread):
                 self.on_timeout()
 
     def _spotted(self, audio: np.ndarray):  # spotter thread
+        bare = len(audio) / SAMPLE_RATE <= self.BARE_S
+        event = None
         with self._lock:
             if self.mode != "wake" or time.monotonic() < self._cooldown:
                 return
-            self.mode = "hold"
+            if bare:
+                # listen now, starting with whatever was said while the spotter was checking
+                self.ep.arm(5.0, self.command_silence_s)
+                for block in list(self._post):
+                    event = self.ep.feed(block)
+                    if event:
+                        break
+                self.mode = "hold" if event else "capture"
+            else:
+                self.mode = "hold"
         self._cooldown = time.monotonic() + 1.5
-        # the cheap model only gates; the caller re-checks with the accurate one
-        self.on_named(audio)
+        if not bare:
+            self.on_named(audio)  # "<name> <command>": the accurate model confirms and runs it
+        elif event == "done":
+            self.on_utterance(self.ep.audio())  # the whole command was already said
+        else:
+            self.on_wake(True)
 
     def _wake(self, block: np.ndarray):
-        if self.spotter and self.seg.feed(block) == "done":
-            self.spotter.submit(self.seg.audio())
-            self.seg.arm(None, silence_s=0.5, max_s=8.0)
+        if self.spotter:
+            if self.seg.feed(block) == "done":
+                self.spotter.submit(self.seg.audio())
+                self.seg.arm(None, silence_s=self.SEG_SILENCE_S, max_s=8.0)
+                self._post = []
+            else:
+                self._post.append(block)
+                del self._post[:-125]  # keep ~4 s
         if not self.model:
             return
+        self._wake_model(block)
+
+    def _wake_model(self, block: np.ndarray):
+
         self._pcm = np.concatenate([self._pcm, (np.clip(block, -1, 1) * 32767).astype(np.int16)])
         while len(self._pcm) >= FRAME:
             frame, self._pcm = self._pcm[:FRAME], self._pcm[FRAME:]
