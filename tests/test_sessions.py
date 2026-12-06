@@ -1,4 +1,6 @@
 import asyncio
+
+import numpy as np
 import tempfile
 import unittest
 from pathlib import Path
@@ -108,6 +110,16 @@ class SessionTest(unittest.TestCase):
             self.go(a._dictate_more("new line"))
         self.assertEqual(self.ran, [])
 
+    def test_named_utterance_verified_by_main_model(self):
+        a = self.app
+        a.listener = None
+        a.stt.transcribe = lambda audio: "Yo, what's up man"  # spotter false alarm
+        self.go(a._process(np.zeros(16000, np.float32), "voice", named=True))
+        self.assertEqual(self.ran, [])  # ignored quietly
+        a.stt.transcribe = lambda audio: "Yoyo, volume up"
+        self.go(a._process(np.zeros(16000, np.float32), "voice", named=True))
+        self.assertEqual([x.kind for x in self.ran], ["volume"])
+
     def test_grid_zoom_and_click(self):
         a = self.app
         self.go(a._start_session("grid"))
@@ -140,6 +152,15 @@ class SessionTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SubmitKeysTest(unittest.TestCase):
+    def test_variants(self):
+        from whisperhoe.app import submits_line
+        for keys in (["Return"], ["ctrl+m"], ["ctrl+shift+m"], ["Control_L+j"], ["KP_Enter"], ["Return Return"]):
+            self.assertTrue(submits_line(keys), keys)
+        for keys in (["ctrl+c"], ["m"], ["shift+j"], ["alt+Tab"], ["ctrl+BackSpace"]):
+            self.assertFalse(submits_line(keys), keys)
 
 
 class TerminalDetectTest(unittest.TestCase):

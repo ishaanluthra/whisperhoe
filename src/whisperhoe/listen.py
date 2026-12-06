@@ -7,6 +7,7 @@ The audio callback only enqueues blocks; all work happens on this thread. Modes:
 """
 
 import queue
+import re
 import threading
 import time
 
@@ -70,23 +71,90 @@ class Endpointer:
         return np.concatenate(self.chunks) if self.chunks else np.zeros(0, np.float32)
 
 
-class Listener(threading.Thread):
-    def __init__(self, wake_word: str, threshold: float, on_wake, on_utterance, on_timeout):
-        super().__init__(daemon=True, name="listener")
-        import openwakeword
-        from openwakeword.model import Model
+def starts_with_name(text: str, name: str) -> int | None:
+    """Words left after `name` if the text starts with it ('yoyo', 'yo-yo', 'yo yo', 'hey yoyo'),
+    else None."""
+    from rapidfuzz import fuzz
 
-        openwakeword.utils.download_models([wake_word])  # no-op once present
-        self.model = Model(wakeword_models=[wake_word], inference_framework="onnx")
-        self.key = next(iter(self.model.models))
+    words = [re.sub(r"[^a-z0-9]", "", w.lower()) for w in text.split()]
+    words = [w for w in words if w]
+    for i in range(min(2, len(words))):
+        for span in (1, 2):
+            cand = "".join(words[i:i + span])
+            if len(words) >= i + span and fuzz.ratio(cand, name.lower()) >= 85:
+                return len(words) - i - span
+    return None
+
+
+class Spotter(threading.Thread):
+    """Spots a spoken name ("yoyo") at the start of short utterances with Whisper tiny on CPU.
+
+    Catches the bare word the wake-word model misses. Only utterances that end in a pause and
+    are short are checked, so continuous video audio costs almost nothing.
+    """
+
+    MAX_S = 6.0
+    HEAD_S = 2.5  # only the first seconds matter
+
+    def __init__(self, word: str, on_hit):
+        super().__init__(daemon=True, name="spotter")
+        from faster_whisper import WhisperModel
+
+        self.word = word.lower()
+        # an example sentence teaches tiny the made-up word ("Young you" without it)
+        self.prompt = f"{word.capitalize()}, open YouTube."
+        self.on_hit = on_hit  # on_hit(audio)
+        self.model = WhisperModel("tiny.en", device="cpu", compute_type="int8", cpu_threads=2)
+        self.q: queue.Queue[np.ndarray] = queue.Queue(maxsize=4)
+
+    def submit(self, audio: np.ndarray):
+        if len(audio) <= self.MAX_S * SAMPLE_RATE:
+            try:
+                self.q.put_nowait(audio)
+            except queue.Full:
+                pass
+
+    def heard(self, text: str) -> int | None:
+        return starts_with_name(text, self.word)
+
+    def run(self):
+        while True:
+            audio = self.q.get()
+            head = audio[: int(self.HEAD_S * SAMPLE_RATE)]
+            segs, _ = self.model.transcribe(head, language="en", beam_size=1, temperature=0.0,
+                                            vad_filter=False, without_timestamps=True,
+                                            condition_on_previous_text=False,
+                                            initial_prompt=self.prompt)
+            if self.heard(" ".join(s.text for s in segs)) is not None:
+                self.on_hit(audio)
+
+
+class Listener(threading.Thread):
+    def __init__(self, wake_word: str, threshold: float, on_wake, on_utterance, on_timeout,
+                 spot_word: str | None = None, on_named=None):
+        super().__init__(daemon=True, name="listener")
+        self.model = None  # optional wake-word model (e.g. "hey_jarvis"); "" = spotter only
+        if wake_word:
+            import openwakeword
+            from openwakeword.model import Model
+
+            openwakeword.utils.download_models([wake_word])  # no-op once present
+            self.model = Model(wakeword_models=[wake_word], inference_framework="onnx")
+            self.key = next(iter(self.model.models))
         self.threshold = threshold
         self.on_wake, self.on_utterance, self.on_timeout = on_wake, on_utterance, on_timeout
+        self.on_named = on_named or (lambda audio: on_wake())  # "<name> ..." spotted: verify + act
         self.q: queue.Queue[np.ndarray] = queue.Queue(maxsize=256)
         self.ep = Endpointer()
         self.mode = "hold"
         self._lock = threading.Lock()
         self._pcm = np.zeros(0, np.int16)
         self._cooldown = 0.0
+        self.seg = Endpointer()  # cuts ambient speech into utterances for the spotter
+        self.seg.arm(None, silence_s=0.5, max_s=8.0)
+        self.spotter = Spotter(spot_word, self._spotted) if spot_word else None
+        if self.spotter:
+            self.spotter.start()
 
     # ---- control (any thread) --------------------------------------------------------------
     def feed(self, block: np.ndarray):
@@ -98,7 +166,7 @@ class Listener(threading.Thread):
 
     def listen_for_wake(self):
         with self._lock:
-            if self.mode != "wake":
+            if self.mode != "wake" and self.model:
                 self.model.reset()
                 self._pcm = np.zeros(0, np.int16)
             self.mode = "wake"
@@ -128,7 +196,21 @@ class Listener(threading.Thread):
             elif event == "timeout":
                 self.on_timeout()
 
+    def _spotted(self, audio: np.ndarray):  # spotter thread
+        with self._lock:
+            if self.mode != "wake" or time.monotonic() < self._cooldown:
+                return
+            self.mode = "hold"
+        self._cooldown = time.monotonic() + 1.5
+        # the cheap model only gates; the caller re-checks with the accurate one
+        self.on_named(audio)
+
     def _wake(self, block: np.ndarray):
+        if self.spotter and self.seg.feed(block) == "done":
+            self.spotter.submit(self.seg.audio())
+            self.seg.arm(None, silence_s=0.5, max_s=8.0)
+        if not self.model:
+            return
         self._pcm = np.concatenate([self._pcm, (np.clip(block, -1, 1) * 32767).astype(np.int16)])
         while len(self._pcm) >= FRAME:
             frame, self._pcm = self._pcm[:FRAME], self._pcm[FRAME:]

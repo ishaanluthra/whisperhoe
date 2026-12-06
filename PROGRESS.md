@@ -27,6 +27,9 @@
 - Dictation mode with voice editing, grid and numbered hints, key combos, workspaces/windows, focus by name, undo (unit-tested; grid rendered live)
 - All spoken and displayed text is English
 
+- Wake word is now "yoyo" (two-stage: tiny gate + main confirm), tested with 3 synthetic voices and 8 negatives
+- Click anything: title matching, Nth video/tile, play-on-screen, icons in numbers mode (tested on a real YouTube page)
+
 ## Not verified yet
 - Accuracy on your real Hinglish voice (only robotic espeak audio tested)
 - Command mode end to end by voice (parser tested as text only)

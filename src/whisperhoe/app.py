@@ -27,10 +27,22 @@ from . import inject
 from .inject import is_terminal, type_text
 from .learn import Learner, failed
 from .persona import Persona, greeting
+from .listen import starts_with_name
 from .stt import Transcriber
 
 
-SUBMIT_KEYS = ("return", "kp_enter", "ctrl+m", "ctrl+j")  # all of these submit a terminal line
+def submits_line(keys) -> bool:
+    """Would any of these key combos submit a terminal line? (Enter, or Ctrl+M / Ctrl+J with any
+    extra modifiers.) Parsed per combo so 'ctrl+shift+m' or 'Control_L+j' can't slip through."""
+    for combo in keys:
+        parts = [p.strip().lower() for p in str(combo).replace(" ", "+").split("+") if p.strip()]
+        if not parts:
+            continue
+        mods = {"ctrl" if p.startswith(("ctrl", "control")) else p for p in parts[:-1]}
+        main = parts[-1]
+        if main in ("return", "kp_enter", "linefeed", "enter") or (main in ("m", "j") and "ctrl" in mods):
+            return True
+    return False
 
 
 def _words(text: str) -> str:
@@ -108,9 +120,10 @@ class App:
                 self.listener = await run(None, lambda: Listener(
                     self.cfg.wake_word, self.cfg.wake_threshold,
                     on_wake=lambda: soon(self._wake),
-                    on_utterance=lambda a: soon(
-                        lambda: asyncio.ensure_future(self._process(a, "voice"))),
-                    on_timeout=lambda: soon(self._capture_timeout)))
+                    on_utterance=lambda a: soon(self._heard, a),
+                    on_timeout=lambda: soon(self._capture_timeout),
+                    spot_word=self.cfg.wake_name or None,
+                    on_named=lambda a: soon(self._named, a)))
                 self.listener.start()
             except Exception as exc:  # noqa: BLE001 - hotkeys still work
                 print(f"[wake] off: {exc!r}")
@@ -134,7 +147,7 @@ class App:
 
         hello = greeting()
         self._settle()
-        wake = self.cfg.wake_word.replace("_", " ").title() if self.listener else None
+        wake = (self.cfg.wake_name.title() or self.cfg.wake_word.replace("_", " ").title()) if self.listener else None
         self.ui.note("", f"{hello} Say “{wake}”." if wake else hello, 5)
         self.say(hello)
         print(f"[ready] wake: {wake or 'off'} | {self.cfg.hotkey_dictate}: dictate | "
@@ -224,6 +237,20 @@ class App:
         self.ui.note("Listening", "Say a command…", 0)
         self.listener.capture(5.0, self.cfg.command_silence_s, skip_s=0.15)
 
+    def _named(self, audio: np.ndarray):
+        """The spotter thinks this starts with the wake name: confirm with the accurate model."""
+        if self.hotkey_live or self.busy or self.session or self.pending:
+            self._arm()
+            return
+        asyncio.ensure_future(self._process(audio, "voice", named=True))
+
+    def _heard(self, audio: np.ndarray):
+        if self.voice and not self.session:
+            self.voice.stop()
+        if not (self.session or self.pending or self.capturing):
+            self.mode = "command"  # "jarvis <command>" said in one breath
+        asyncio.ensure_future(self._process(audio, "voice"))
+
     def _capture_timeout(self):
         self.capturing = False
         if self.session == "type_once":
@@ -286,7 +313,7 @@ class App:
         await self._process(audio, "hotkey")
 
     # ---- one utterance, whatever brought it in ----------------------------------------------
-    async def _process(self, audio: np.ndarray, source: str):
+    async def _process(self, audio: np.ndarray, source: str, named: bool = False):
         self.source = source
         self.capturing = False
         self.busy = True
@@ -300,7 +327,16 @@ class App:
             text = await asyncio.wait_for(
                 self.loop.run_in_executor(None, self.stt.transcribe, audio), budget)
             ms = int((time.monotonic() - t0) * 1000)
-            print(f"[{ms}ms] {self.session or self.mode}: {text!r}")
+            print(f"[{ms}ms] {'named' if named else self.session or self.mode}: {text!r}")
+            if named:
+                rest = starts_with_name(romanize(text), self.cfg.wake_name)
+                if rest is None:  # not really said to us: ignore quietly
+                    return
+                if rest == 0:  # just the name: listen for the command
+                    self.busy = False
+                    self._wake()
+                    return
+                self.mode = "command"
             if not text:
                 if not self.session:
                     self.ui.note("", "Didn't catch that.", 2)
@@ -323,7 +359,8 @@ class App:
             await asyncio.sleep(1.5)
         finally:
             self.busy = False
-            self._settle()
+            if not self.capturing:  # a bare wake name already started listening
+                self._settle()
 
     async def _run(self, fn, *args):
         return await self.loop.run_in_executor(None, fn, *args)
@@ -377,8 +414,7 @@ class App:
         """Would this voice action press Enter (or an Enter alias) into a terminal?"""
         if action.kind != "keys":
             return False
-        keys = " ".join(action.args.get("keys", [])).lower()
-        return any(k in keys for k in SUBMIT_KEYS) and await self._run(is_terminal)
+        return submits_line(action.args.get("keys", [])) and await self._run(is_terminal)
 
     async def _dispatch(self, action: Action | None, text: str, via_alias: bool = False):
         if (action is not None and self.source == "voice" and not action.confirm
@@ -510,7 +546,7 @@ class App:
                     self.last_typed = ""
                 self.ui.note("Dictation", "Removed that.", 0)
             elif kind == "keys":
-                if any(k in payload.lower() for k in SUBMIT_KEYS) and await self._run(is_terminal):
+                if submits_line(payload.split()) and await self._run(is_terminal):
                     self.ui.note("Dictation", "I won't press Enter in a terminal.", 0)
                     self.say("I won't press Enter in a terminal.")
                     return

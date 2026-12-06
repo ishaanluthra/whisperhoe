@@ -25,8 +25,9 @@ class Config:
     tap_ms: int = 250  # release before this = toggle mode
     # hands-free: say the wake word, then your command. Hotkeys keep working.
     wake: bool = True
-    wake_word: str = "hey_jarvis"
+    wake_word: str = ""  # optional openWakeWord model, e.g. "hey_jarvis"
     wake_threshold: float = 0.5
+    wake_name: str = "yoyo"  # say this, then your command (checked by a tiny CPU model)
     command_silence_s: float = 0.8  # pause that ends a spoken command
     dictation_silence_s: float = 0.7  # pause that ends one dictated sentence
     session_timeout_s: float = 20.0  # grid / numbers close after this long without a word

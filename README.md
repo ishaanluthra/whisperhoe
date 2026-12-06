@@ -2,10 +2,10 @@
 
 Local voice dictation and voice commands for Linux, in Hinglish (Hindi + English), with a glowing orb overlay that listens, thinks and talks back. Everything runs on your machine: no cloud, no account, no AI API.
 
-- **Hands-free**: say **"Hey Jarvis"**, then your command. No keys needed (hotkeys still work: hold Caps Lock to dictate, Right Alt for a command).
-- **Type by voice**: "Hey Jarvis, type see you at 5" types it; "Hey Jarvis, type" then speak types your next sentence.
+- **Hands-free**: say **"Yoyo"**, then your command (or "Yoyo, open YouTube" in one breath). No keys needed (hotkeys still work: hold Caps Lock to dictate, Right Alt for a command).
+- **Type by voice**: "Yoyo, type see you at 5" types it; "Yoyo, type" then speak types your next sentence.
 - **Dictation mode**: "start dictation" types everything you say until "stop dictation". "new line", "full stop", "delete last word" and "galat" (undo) edit as you go.
-- **Click anything**: "show grid" puts a numbered 3x3 grid on screen (say numbers to zoom, then "click"); "show numbers" labels every readable button and link ("7").
+- **Click anything, in any app**: say what it says ("click subscribe", "play bugatti vs tesla", "skip intro dabao"), or its position ("teesra video", "last movie"). "show numbers" puts a number on every text, picture and icon on screen ("7"); "show grid" gives a zoomable 3x3 grid for anything else.
 - **Keyboard and windows**: "press control shift t", "alt tab", "workspace 3", "next window", "window maximize karo", "chrome pe jao".
 - **Undo**: "galat" / "undo that" reverses the last action where possible (closes the tab or app it opened, deletes text it typed, puts the volume back).
 - **Do things by voice**:
@@ -22,10 +22,10 @@ Local voice dictation and voice commands for Linux, in Hinglish (Hindi + English
 
 | Part | Tech |
 |---|---|
-| Wake word | [openWakeWord](https://github.com/dscripka/openWakeWord) `hey_jarvis` (ONNX, ~3% of one core) |
+| Wake word | "yoyo": utterances cut at pauses, checked by Whisper `tiny.en` on CPU, confirmed by the main model. Optional [openWakeWord](https://github.com/dscripka/openWakeWord) model (`wake_word = "hey_jarvis"`) |
 | Speech to text | [faster-whisper](https://github.com/SYSTRAN/faster-whisper) `large-v3-turbo` (GPU, CPU fallback), long speech split at pauses |
 | Commands | Rule-based Hinglish parser with fuzzy and phonetic matching (no LLM) |
-| Screen clicks | [RapidOCR](https://github.com/RapidAI/RapidOCR) on the active window, loaded on demand |
+| Screen clicks | [RapidOCR](https://github.com/RapidAI/RapidOCR) text + OpenCV picture-tile and icon detection on the active window |
 | Voice | [Piper](https://github.com/OHF-Voice/piper1-gpl) TTS, `en_GB-alan-medium` |
 | Overlay | PySide6 (Qt), cached sprites, adaptive frame rate (~2% CPU idle) |
 | Hotkeys / input | X11 `XGrabKey`, `xdotool`, `xclip` |
@@ -59,7 +59,7 @@ uv run whisperhoe learned    # what it has learned
 uv run whisperhoe forget all # forget it
 ```
 
-Say "Hey Jarvis" and speak; a short pause ends the command. Or hold a hotkey to talk, or tap it once to start and again to stop.
+Say "Yoyo" and speak; a short pause ends the command. Or hold a hotkey to talk, or tap it once to start and again to stop.
 
 ## Configure
 
@@ -69,7 +69,7 @@ Create `~/.config/whisperhoe/config.toml`; any field of `Config` in [`src/whispe
 hotkey_dictate = "Caps_Lock"
 hotkey_command = "Alt_R"
 wake = true
-wake_word = "hey_jarvis"
+wake_name = "yoyo"         # your wake word
 wm_mod = "alt"             # your window manager modifier (dwm default)
 plain_text = true          # typed text lowercase, no punctuation
 model = "large-v3-turbo"   # "small" for low VRAM

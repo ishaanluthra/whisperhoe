@@ -33,7 +33,11 @@ def run(a: Action) -> str:
         from .. import screen  # loads the OCR engine on first use
 
         return screen.click_text(args["target"], args["nth"], args.get("button", 1),
-                                 args.get("count", 1))
+                                 args.get("count", 1), args.get("fallback_url"))
+    elif k == "tile":
+        from .. import screen
+
+        return screen.click_tile(args["nth"])
     elif k == "focus":
         title = windows.focus_matching(args["names"])
         return f"Switched to {title or args['names'][0]}" if title is not None else "Couldn't find that window"

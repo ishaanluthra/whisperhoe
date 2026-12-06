@@ -37,7 +37,7 @@ SEARCH = _n("search", "dhundo", "dhoondo", "dhundh", "dhoond", "khojo", "khoj", 
 TYPE = _n("likho", "likh", "likhna", "type", "write")
 FILLER = _n("karo", "kar", "do", "de", "dena", "dijiye", "kijiye", "karna", "kardo", "please",
             "plz", "zara", "yaar", "bhai", "bro", "jarvis", "mujhe", "mere", "meri", "liye", "ko",
-            "ek", "na", "to", "toh", "aur", "and", "the", "a", "ab", "abhi", "jaldi", "thoda",
+            "ek", "na", "to", "toh", "aur", "and", "the", "a", "ab", "abhi", "jaldi", "thoda", "yoyo", "yo",
             "hai", "hain", "can", "you", "could", "tum", "aap", "jao", "ja", "me", "mein", "mai",
             "main", "pe", "par", "se", "on", "in", "for")
 POSTPOS = _n("ka", "ki", "ke", "about", "baare", "bare")
@@ -126,7 +126,8 @@ def r_shell(words, toks, low, apps):
 
 _raw_words: list[str] = []  # the current utterance with punctuation intact (set by parse)
 
-POLITE = _n("please", "can", "could", "you", "will", "would", "jarvis", "hey", "zara", "now", "ab")
+POLITE = _n("please", "can", "could", "you", "will", "would", "jarvis", "yoyo", "yo", "hey", "zara",
+            "now", "ab")
 
 
 def r_type(words, toks, low, apps):
@@ -337,6 +338,20 @@ def r_orb(words, toks, low, apps):
     vert = {0: "top", 1: "bottom"}.get(pos[1], "")
     horiz = {0: "left", 1: "right"}.get(pos[0], "")
     return Action("orb", f"Orb: {' '.join(p for p in (vert, horiz) if p) or 'center'}", {"pos": pos})
+
+
+TILE = _n("video", "videos", "thumbnail", "tile", "movie", "film", "show", "episode", "reel",
+           "short", "shorts", "post", "result", "picture", "photo", "image")
+
+
+def r_tile(words, toks, low, apps):
+    """'teesra video', 'video 3 kholo', 'last movie', 'pehla wala video chalao': nth picture tile."""
+    if not _hit(toks, TILE) or len(toks) > 6:
+        return None
+    nth = next((ORDINAL[t] for t in toks if t in ORDINAL), None) or number_in(words)
+    if nth is None:
+        return None
+    return Action("tile", f"Open video {nth if nth > 0 else 'last'}", {"nth": nth})
 
 
 # ---- numbers (raw words: normalising would turn Hindi "teen" (3) into "ten") ---------------
@@ -559,7 +574,10 @@ def r_play(words, toks, low, apps):
         if hit and hit[1] >= 85:
             return None  # "terminal chalao" = app
     url = f"https://www.youtube.com/results?search_query={quote_plus(query)}"
-    return Action("url", f"Playing {query} on YouTube", {"url": url})
+    if _site(toks) == "youtube":  # explicitly YouTube: search there
+        return Action("url", f"Playing {query} on YouTube", {"url": url})
+    # on screen already (a title in any app)? click it; otherwise search YouTube
+    return Action("screen", f"Play {query}", {"target": query, "nth": 1, "fallback_url": url})
 
 
 def r_close(words, toks, low, apps):
@@ -595,7 +613,7 @@ def r_open(words, toks, low, apps):
     return None
 
 
-RULES = (r_shell, r_session, r_type, r_info, r_power, r_volume, r_media, r_window, r_orb, r_browser,
+RULES = (r_shell, r_session, r_type, r_info, r_power, r_volume, r_media, r_tile, r_window, r_orb, r_browser,
          r_keys, r_undo, r_edit, r_screen, r_focus,
          r_search, r_play, r_close, r_open)
 

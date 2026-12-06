@@ -75,6 +75,85 @@ def _score(target: str, cand: str, t_skel: str) -> float:
     return max(spelled, phonetic)
 
 
+_SYNONYMS = {"versus": "vs", "v": "vs", "and": "&", "number": "no"}
+_STOP = {"the", "a", "an", "of", "on", "in", "to", "wala", "wali", "wale", "ka", "ki", "ke"}
+
+
+def _words_of(text: str) -> list[str]:
+    return [_SYNONYMS.get(w, w) for w in norm_phrase(text).split() if w not in _STOP]
+
+
+def _coverage(target_n: str, line: str) -> float:
+    """0-100: how fully the spoken words appear in an on-screen line (order-free, fuzzy)."""
+    want, have = _words_of(target_n), _words_of(line)
+    if not want or not have:
+        return 0.0
+    found = sum(max(fuzz.ratio(w, h) for h in have) >= 85 for w in want)
+    if found < len(want) and (len(want) < 4 or found / len(want) < 0.75):
+        return 0.0
+    return 100.0 * found / len(want)
+
+
+def _rect(box) -> tuple[int, int, int, int]:
+    b = np.asarray(box)
+    x0, y0 = b.min(axis=0)
+    x1, y1 = b.max(axis=0)
+    return int(x0), int(y0), int(x1 - x0), int(y1 - y0)
+
+
+def tiles(img: np.ndarray) -> list[tuple[int, int, int, int]]:
+    """Picture tiles (video thumbnails, Netflix posters) as (x, y, w, h), in reading order.
+
+    Pictures stand out from the page background as big, busy rectangles; text and icons are
+    small, and panels and buttons are flat. Works on light (YouTube) and dark (Netflix) pages.
+    """
+    h, w = img.shape[:2]
+    small = img[::2, ::2].astype(np.int16)  # half size: 4x less work
+    edge = np.concatenate([small[0], small[-1], small[:, 0], small[:, -1]])
+    vals, counts = np.unique(edge // 8, axis=0, return_counts=True)
+    bg = vals[counts.argmax()] * 8 + 4  # page background: most common border colour
+    mask = (np.abs(small - bg).sum(axis=2) > 40).astype(np.uint8)
+    import cv2  # comes with rapidocr
+
+    n, _, stats, _ = cv2.connectedComponentsWithStats(mask, connectivity=4)
+    found = []
+    for x, y, bw, bh, area in (stats[i] for i in range(1, n)):
+        x, y, bw, bh = 2 * x, 2 * y, 2 * bw, 2 * bh
+        if bw < 110 or bh < 70 or bw * bh > 0.5 * w * h or not 0.35 <= bw / bh <= 2.6:
+            continue
+        if 4 * area / (bw * bh) < 0.5 or img[y:y + bh, x:x + bw].std() < 25:
+            continue
+        found.append((int(x), int(y), int(bw), int(bh)))
+    inside = lambda a, b: (a != b and a[0] >= b[0] and a[1] >= b[1] and  # noqa: E731
+                           a[0] + a[2] <= b[0] + b[2] and a[1] + a[3] <= b[1] + b[3])
+    found = [t for t in found if not any(inside(t, o) for o in found)]
+    found.sort(key=lambda r: (r[1] // 40, r[0]))
+    return found
+
+
+def icons(img: np.ndarray, avoid: list[tuple[int, int, int, int]]) -> list[tuple[int, int]]:
+    """Centres of small square-ish glyphs (toolbar / sidebar icons) not covered by `avoid` boxes."""
+    import cv2
+
+    small = img[::2, ::2].astype(np.int16)
+    edge = np.concatenate([small[0], small[-1], small[:, 0], small[:, -1]])
+    vals, counts = np.unique(edge // 8, axis=0, return_counts=True)
+    bg = vals[counts.argmax()] * 8 + 4
+    mask = (np.abs(small - bg).sum(axis=2) > 60).astype(np.uint8)
+    mask = cv2.dilate(mask, np.ones((3, 3), np.uint8))  # join an icon's strokes into one blob
+    n, _, stats, _ = cv2.connectedComponentsWithStats(mask, connectivity=8)
+    out = []
+    for x, y, bw, bh, _area in (stats[i] for i in range(1, n)):
+        x, y, bw, bh = 2 * x, 2 * y, 2 * bw, 2 * bh
+        if not (12 <= bw <= 64 and 12 <= bh <= 64 and 0.25 <= bw / bh <= 4):
+            continue
+        cx, cy = x + bw // 2, y + bh // 2
+        if any(ax - 4 <= cx <= ax + aw + 4 and ay - 4 <= cy <= ay + ah + 4 for ax, ay, aw, ah in avoid):
+            continue
+        out.append((int(cx), int(cy)))
+    return out
+
+
 def find_in(img: np.ndarray, target: str, nth: int = 1) -> tuple[int, int, str] | None:
     """(x, y, matched text) of the nth best on-screen match, in image coordinates."""
     res = _get_engine()(img, return_word_box=True)
@@ -100,6 +179,10 @@ def find_in(img: np.ndarray, target: str, nth: int = 1) -> tuple[int, int, str] 
             if s >= MIN_SCORE:
                 cx, cy = np.asarray(box).mean(axis=0)
                 hits.append((s, int(cx), int(cy), line))
+        cov = _coverage(target_n, line)
+        if cov >= MIN_SCORE:  # titles: every spoken word appears somewhere in the line
+            cx, cy = np.asarray(box).mean(axis=0)
+            hits.append((cov - 0.02 * max(0, len(line.split()) - n_words), int(cx), int(cy), line))
     if not hits:
         return None
     best = max(h[0] for h in hits)
@@ -142,9 +225,26 @@ def screen_size() -> tuple[int, int]:
     return int(w), int(h)
 
 
-def click_text(target: str, nth: int = 1, button: int = 1, count: int = 1) -> str:
+def click_tile(nth: int, button: int = 1, count: int = 1) -> str:
+    """Click the nth picture tile (video / poster) in reading order; nth=-1 is the last."""
+    img, x, y = _active_shot()
+    found = tiles(img)
+    idx = nth - 1 if nth > 0 else len(found) + nth
+    if not 0 <= idx < len(found):
+        return f"Couldn't find video {nth} on screen" if found else "Couldn't find any videos on screen"
+    tx, ty, tw, th = found[idx]
+    click_at(x + tx + tw // 2, y + ty + th // 2, button, count)
+    return f"Opened video {nth if nth > 0 else len(found)}"
+
+
+def click_text(target: str, nth: int = 1, button: int = 1, count: int = 1,
+               fallback_url: str | None = None) -> str:
     img, x, y = _active_shot()
     hit = find_in(img, target, nth)
+    if not hit and fallback_url:  # not on screen: search for it instead
+        subprocess.Popen(["xdg-open", fallback_url], start_new_session=True,
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        return f"Searching YouTube for {target}"
     if not hit:
         return f"Couldn't find {target} on screen"
     px, py, text = hit
@@ -152,17 +252,20 @@ def click_text(target: str, nth: int = 1, button: int = 1, count: int = 1) -> st
     return f"Click: {text}"
 
 
-def targets(limit: int = 60) -> list[tuple[int, int, str]]:
+def targets(limit: int = 90) -> list[tuple[int, int, str]]:
     """Every readable thing in the active window, in reading order: (screen x, screen y, text)."""
     img, x, y = _active_shot()
+    pics = tiles(img)
+    found = [(x + tx + tw // 2, y + ty + th // 2, "video") for tx, ty, tw, th in pics]
+    text_boxes: list[tuple[int, int, int, int]] = []
     res = _get_engine()(img)
-    if not res.txts:
-        return []
-    found = []
-    for text, box in zip(res.txts, res.boxes):
-        if len(text.strip()) < 2:
-            continue
+    for text, box in zip(res.txts or (), res.boxes if res.boxes is not None else ()):
         cx, cy = np.asarray(box).mean(axis=0)
+        in_pic = any(tx <= cx <= tx + tw and ty <= cy <= ty + th for tx, ty, tw, th in pics)
+        if len(text.strip()) < 2 or in_pic:  # artwork text inside a thumbnail: the tile covers it
+            continue
         found.append((x + int(cx), y + int(cy), text))
+        text_boxes.append(_rect(box))
+    found += [(x + ix, y + iy, "icon") for ix, iy in icons(img, pics + text_boxes)]
     found.sort(key=lambda t: (t[1] // 24, t[0]))
     return found[:limit]

@@ -5,7 +5,7 @@ Local Hinglish voice dictation and rule-based voice commands, with a Jarvis-styl
 Run with `whisperhoe` (launcher `~/.local/bin/whisperhoe` -> `uv run whisperhoe`). `whisperhoe stop` quits it. Flags: `--no-ui` (headless), `--model <name>`, `--file <16k mono wav>`. Tests: `uv run python -m unittest tests.test_parser`.
 
 ## Behaviour
-- Hands-free (`listen.py`): openWakeWord `hey_jarvis` on the always-open mic, then an energy end-pointer captures until a pause. Listener modes wake/capture/hold; it holds while we speak, transcribe or a hotkey owns the mic (`App._arm` decides). Sessions (dictation, grid, numbers) keep capturing without the wake word.
+- Hands-free (`listen.py`): wake name "yoyo" (config `wake_name`): ambient utterances cut at pauses, Spotter (Whisper tiny.en CPU, example-sentence prompt) gates, main model confirms via `starts_with_name` before acting (false alarms ignored silently). Optional openWakeWord model via `wake_word`. Then then an energy end-pointer captures until a pause. Listener modes wake/capture/hold; it holds while we speak, transcribe or a hotkey owns the mic (`App._arm` decides). Sessions (dictation, grid, numbers) keep capturing without the wake word.
 - Safety: `App.source` is hotkey|voice per utterance. Voice-started shell/power set `pending_needs_key`: only Right Alt + yes confirms (`handsfree_risky` overrides). Dictation capture has `dictation_idle_s` timeout and never sends Return to a terminal (`inject.is_terminal`). Keep these when changing the flow.
 - Output language: everything shown or spoken is English (user speaks Hinglish). Keep new Action descs and messages English; failures start with "Couldn't find" (learn.failed).
 - Caps Lock (hold with left pinky) = dictate: speech is pasted into the focused window (Ctrl+V, Ctrl+Shift+V in terminals), clipboard restored.
@@ -45,5 +45,6 @@ Run with `whisperhoe` (launcher `~/.local/bin/whisperhoe` -> `uv run whisperhoe`
 - Nothing blocking on the hotkey path or the Qt thread; transcription and execution use the executor.
 - New command = a rule in `parser.py` + a case in `tests/test_parser.py`. Anything destructive sets `confirm=True`.
 - Browser control is keyboard shortcuts on the focused browser (xdotool), not Playwright.
-- Screen interaction: "subscribe dabao", "teesra connect pe click karo" OCR the active window (`screen.py`, RapidOCR on ONNX, loads on first use, unloads after 90 s), fuzzy-match the spoken text and click it. Needs visible text: video thumbnails and icons are not matched. ~2 s per command.
+- Screen interaction (`screen.py`): OCR text with title coverage matching, `tiles()` picture tiles (light/dark pages, ~35 ms), `icons()` unlabeled buttons for numbers mode; `r_tile` for "teesra video"; `r_play` clicks on-screen titles first, YouTube search as fallback.
+- Old screen note: "subscribe dabao", "teesra connect pe click karo" OCR the active window (`screen.py`, RapidOCR on ONNX, loads on first use, unloads after 90 s), fuzzy-match the spoken text and click it. Needs visible text: video thumbnails and icons are not matched. ~2 s per command.
 - Keep `PROGRESS.md` current.

@@ -3,7 +3,7 @@ import unittest
 import numpy as np
 
 from whisperhoe.audio import BLOCK, SAMPLE_RATE
-from whisperhoe.listen import Endpointer
+from whisperhoe.listen import Endpointer, starts_with_name
 
 
 def blocks(audio):
@@ -49,6 +49,15 @@ class EndpointerTest(unittest.TestCase):
     def test_no_timeout_in_dictation(self):
         ev, _ = self.run_ep(noise(4.0), start_timeout_s=None)
         self.assertIsNone(ev)
+
+
+class NameTest(unittest.TestCase):
+    def test_variants(self):
+        for text, rest in (("Yoyo.", 0), ("Yo-yo, open YouTube.", 2), ("yo yo volume up", 2),
+                           ("Hey yoyo, type hello", 2), ("YoYo", 0)):
+            self.assertEqual(starts_with_name(text, "yoyo"), rest, text)
+        for text in ("Yo, what's up man", "Young you", "Toyota is good", "I said yoyo later on"):
+            self.assertIsNone(starts_with_name(text, "yoyo"), text)
 
 
 if __name__ == "__main__":
