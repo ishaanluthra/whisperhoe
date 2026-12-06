@@ -16,20 +16,24 @@ BLOCK = 1024  # ~46 ms at 22 kHz: stop() latency and level update rate
 CACHE_MAX = 64
 
 
-_CHIME: np.ndarray | None = None
+_CHIMES: dict[str, np.ndarray] = {}
 
 
-def chime():
-    """Soft two-note 'I'm listening' cue (non-blocking)."""
-    global _CHIME
-    if _CHIME is None:
-        rate, parts = 24000, []
-        for freq in (880, 1320):
-            t = np.arange(int(rate * 0.06)) / rate
-            parts.append(np.sin(2 * np.pi * freq * t) * np.hanning(len(t)) * 0.18)
-        _CHIME = np.concatenate(parts).astype(np.float32)
+def _tone(freqs: tuple[float, ...], note_s: float = 0.075, rate: int = 24000) -> np.ndarray:
+    parts = []
+    for f in freqs:
+        t = np.arange(int(rate * note_s)) / rate
+        env = np.minimum(1, t / 0.006) * np.exp(-t * 18)  # quick attack, soft decay
+        parts.append((np.sin(2 * np.pi * f * t) + 0.25 * np.sin(4 * np.pi * f * t)) * env * 0.16)
+    return np.concatenate(parts).astype(np.float32)
+
+
+def chime(kind: str = "on"):
+    """Soft cue (non-blocking): 'on' rises when listening starts, 'off' falls when it stops."""
+    if kind not in _CHIMES:
+        _CHIMES[kind] = _tone((660, 880, 1320) if kind == "on" else (1320, 880, 660))
     try:
-        sd.play(_CHIME, 24000)
+        sd.play(_CHIMES[kind], 24000)
     except Exception:  # noqa: BLE001
         pass
 
