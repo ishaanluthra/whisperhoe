@@ -85,7 +85,7 @@ voice_name = "en_GB-alan-medium"
 
 ## See what it's doing
 
-- **Activity panel**: a card on the right lists every action, brain step, answer, timer and notification as it happens, then hides when idle ("show activity" keeps it up, "hide activity" turns it off; `activity_panel = "auto" | "always" | "off"`).
+- **Activity panel**: a card on the right lists every action, brain step, answer, timer and notification as it happens, only when you ask: "show activity" / "hide activity" (`activity_panel = "off" | "auto" | "always"`, default off: the feed lives in fullscreen mode).
 - **Fullscreen mode**: "fullscreen mode" / "jarvis mode" turns the screen into the assistant view (big orb, caption, clock, full activity feed); "exit fullscreen" or right-click to leave. It steps aside on its own whenever it needs to click or type in your apps. Long brain answers (summaries, lists) appear here and in the panel.
 
 ## The brain (optional, online)

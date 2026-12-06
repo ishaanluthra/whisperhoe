@@ -52,7 +52,7 @@ class Config:
     brain_model: str = "openai/gpt-oss-120b"
     brain_screen: bool = True  # send the focused window's labels/text with each brain request
     # what you see
-    activity_panel: str = "auto"  # auto (shows on activity), always, off
+    activity_panel: str = "off"  # off (feed only in fullscreen), auto (pops up on activity), always
     activity_show_heard: bool = False  # also list what you said (Hinglish) in the activity feed
     # proactive
     speak_notifications: bool = True  # read desktop notifications aloud
