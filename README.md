@@ -4,6 +4,10 @@ Local voice dictation and voice commands for Linux, in Hinglish (Hindi + English
 
 - **Hands-free conversation**: say **"Yoyo"** or **"Wake up yoyo"** and it keeps listening and doing every command you say until you say **"bye-bye"**. No keys are grabbed, so all your keyboard shortcuts keep working (optional hotkeys: `hotkey_dictate = "Caps_Lock"`, `hotkey_command = "Alt_R"`).
 - **Hears you, not your computer**: PipeWire's echo canceller removes whatever your speakers play (videos, music, its own voice) from the mic (`echo_cancel = true`). In conversation mode, anything that isn't a command is typed.
+- **Timers and reminders**: "10 minute ka timer", "remind me in 20 minutes to drink water", "5 baje yaad dilana meeting", "timer kitna bacha", "timer cancel karo".
+- **Quick answers**: "battery kitni hai", "cpu kitna use ho raha", "delhi ka weather", "kaunsa gaana chal raha hai", "25 into 48", "15 percent of 200".
+- **Reads to you**: highlight text and say "ye padh ke sunao"; "clipboard me kya hai". New desktop notifications are read aloud (`speak_notifications`), and it warns at 15% / 5% battery.
+- **Routines**: "start recording routine work mode", say the steps, "stop recording"; then just say "work mode". "list routines", "delete routine work mode". Risky steps are never replayed.
 - **Type by voice**: "Yoyo, type see you at 5" types it; "Yoyo, type" then speak types your next sentence.
 - **Dictation mode**: "start dictation" types everything you say until "stop dictation". "new line", "full stop", "delete last word" and "galat" (undo) edit as you go.
 - **Click anything, in any app**: say what it says ("click subscribe", "play bugatti vs tesla", "skip intro dabao"), or its position ("teesra video", "last movie"). "show numbers" puts a number on every text, picture and icon on screen ("7"); "show grid" gives a zoomable 3x3 grid for anything else.

@@ -11,8 +11,11 @@ The UI object needs: state, level, note, move, grid, hints.
 """
 
 import asyncio
+import json
 import os
+import re
 import time
+from pathlib import Path
 
 import numpy as np
 
@@ -52,6 +55,30 @@ _BYE = {"bye", "bye bye", "byebye", "goodbye", "good bye", "bye yoyo", "bye bye 
 def _is_bye(text: str) -> bool:
     words = [w for w in "".join(c if c.isalnum() or c.isspace() else " " for c in romanize(text).lower()).split()]
     return " ".join(words) in _BYE or " ".join(w for w in words if w not in ("ok", "okay", "thanks", "thank", "you")) in _BYE
+
+
+ROUTINES = Path.home() / ".config" / "whisperhoe" / "routines.json"
+
+
+def _answer(args: dict) -> str:
+    from . import assist
+
+    what = args["what"]
+    if what == "weather":
+        return assist.weather(args.get("city", ""))
+    if what == "calc":
+        return assist.calc(args["text"])
+    return {"battery": assist.battery, "system": assist.system, "song": assist.now_playing}[what]()
+
+
+def _pretty(secs: float) -> str:
+    secs = int(round(secs))
+    h, rem = divmod(secs, 3600)
+    m, s = divmod(rem, 60)
+    parts = [f"{h} hour{'s' if h != 1 else ''}"] * bool(h) + [f"{m} minute{'s' if m != 1 else ''}"] * bool(m)
+    if not parts or (s and not h):
+        parts.append(f"{s} second{'s' if s != 1 else ''}")
+    return " ".join(parts)
 
 
 def _words(text: str) -> str:
@@ -95,6 +122,9 @@ class App:
         self.grid_stack: list[tuple[int, int, int, int]] = []
         self.targets: list = []  # screen.Target, for the numbers session
         self._last_level_t = 0.0
+        self.timers: list[list] = []  # [handle, due (epoch), label]
+        self.recording: tuple[str, list[str]] | None = None  # routine being recorded
+        self._recent_notes: dict = {}
 
     def stop(self):
         try:
@@ -174,6 +204,12 @@ class App:
             self.ui.note("Error", hotkeys.error, 0)
             raise SystemExit(f"[hotkey] {hotkeys.error}")
 
+        if self.cfg.speak_notifications:
+            from .notify import NotificationWatcher
+
+            NotificationWatcher(lambda *n: self.loop.call_soon_threadsafe(self._notified, *n)).start()
+        if self.cfg.battery_alerts:
+            asyncio.ensure_future(self._battery_watch())
         hello = greeting()
         self._settle()
         wake = (self.cfg.wake_name.title() or self.cfg.wake_word.replace("_", " ").title()) if self.listener else None
@@ -434,7 +470,8 @@ class App:
                 self.ui.note("Cancel", "Okay, cancelled.", 2.5)
                 self.say("Okay, cancelled.")
             return
-        action, via_alias = self.persona.resolve(text) or commands.parse(text, self.apps), False
+        action, via_alias = (self.persona.resolve(text) or self._routine_named(text)
+                             or commands.parse(text, self.apps)), False
         if action is None or action.kind == "miss":  # learned aliases only fill gaps
             alt = self.learn.rewrite(text)
             retry = commands.parse(alt, self.apps) if alt != text else None
@@ -493,6 +530,8 @@ class App:
         else:
             msg = await self._execute(action)
             self.learn.result(text, action, not failed(msg), learn=not via_alias)
+            if self.recording and action.kind not in ("routine", "undo", "session") and not failed(msg):
+                self.recording[1].append(text)  # this command becomes a routine step
             self.stt.hotwords = self.learn.hotwords()
             label, caption, spoken = self.persona.ran(action, msg)
             self.ui.note(label, caption, 4)
@@ -508,6 +547,18 @@ class App:
             return action.desc
         if action.kind == "screen":
             return await self._screen_click(action)
+        if action.kind in ("timer", "timer_cancel", "timer_status"):
+            return self._timer(action)
+        if action.kind == "routine":
+            return await self._routine(action)
+        if action.kind == "ask":
+            return await self._run(_answer, action.args)
+        if action.kind == "read":
+            from . import assist
+
+            text = await self._run(assist.selection, action.args["clipboard"])
+            return " ".join(text.split())[:600] if text else (
+                "The clipboard is empty." if action.args["clipboard"] else "Nothing is selected.")
         return await self._run(commands.run, action)
 
     async def _screen_click(self, action: Action) -> str:
@@ -536,6 +587,130 @@ class App:
         await asyncio.sleep(0.2)  # let the outline show what is about to be clicked
         await self._run(screen.activate, t, a.get("button", 1), a.get("count", 1))
         return f"Clicked {t.label[:40]}"
+
+    # ---- timers and reminders ----------------------------------------------------------------
+    def _timer(self, action: Action) -> str:
+        kind, a, now = action.kind, action.args, time.time()
+        if kind == "timer_cancel":
+            n = len(self.timers)
+            for handle, *_ in self.timers:
+                handle.cancel()
+            self.timers = []
+            return f"Cancelled {n} timer{'s' if n != 1 else ''}." if n else "No timers running."
+        if kind == "timer_status":
+            if not self.timers:
+                return "No timers running."
+            return " ".join(f"{label or 'Timer'}: {_pretty(due - now)} left."
+                            for _, due, label in sorted(self.timers, key=lambda t: t[1]))
+        secs = a.get("seconds") or max(1, a["at"] - now)
+        label = a.get("label", "")
+        entry = [None, now + secs, label]
+        entry[0] = self.loop.call_later(secs, self._ring, entry)
+        self.timers.append(entry)
+        if "at" in a:
+            when = time.strftime("%-I:%M %p", time.localtime(a["at"]))
+            return f"I'll remind you at {when}" + (f" to {label}." if label else ".")
+        return f"Timer set for {_pretty(secs)}" + (f" for {label}." if label else ".")
+
+    def _ring(self, entry: list):
+        self.timers = [t for t in self.timers if t is not entry]
+        from .voice import chime
+
+        chime()
+        msg = f"Reminder: {entry[2]}." if entry[2] else "Time's up!"
+        self.ui.note("Timer", msg, 10)
+        self.say(msg)
+
+    # ---- routines --------------------------------------------------------------------------------
+    def _routines(self) -> dict:
+        try:
+            return json.loads(ROUTINES.read_text())
+        except (OSError, ValueError):
+            return {}
+
+    def _routine_named(self, text: str) -> Action | None:
+        """Saying a routine's name ("work mode") runs it."""
+        from rapidfuzz import fuzz
+
+        said = " ".join(romanize(text).lower().replace(".", "").split())
+        for name in self._routines():
+            if fuzz.ratio(said, name) >= 90:
+                return Action("routine", f"Run {name}", {"op": "run", "name": name})
+        return None
+
+    async def _routine(self, action: Action) -> str:
+        from rapidfuzz import process
+
+        op, name = action.args["op"], " ".join(action.args.get("name", "").lower().split())
+        data = self._routines()
+        if op == "record":
+            self.recording = (name, [])
+            return f"Recording {name}. Say each step, then say stop recording."
+        if op == "stop":
+            if not self.recording:
+                return "I wasn't recording a routine."
+            (name, steps), self.recording = self.recording, None
+            if not steps:
+                return "Nothing was recorded."
+            data[name] = steps
+            ROUTINES.parent.mkdir(parents=True, exist_ok=True)
+            ROUTINES.write_text(json.dumps(data, indent=1))
+            return f"Saved {name} with {len(steps)} step{'s' if len(steps) != 1 else ''}."
+        if op == "list":
+            return f"Your routines: {', '.join(data)}." if data else "You have no routines yet."
+        hit = process.extractOne(name, list(data), score_cutoff=80) if data and name else None
+        if not hit:
+            return f"Couldn't find a routine called {name}."
+        name = hit[0]
+        if op == "delete":
+            data.pop(name)
+            ROUTINES.write_text(json.dumps(data, indent=1))
+            return f"Deleted {name}."
+        steps = data[name]
+        for i, step in enumerate(steps, 1):
+            act = commands.parse(step, self.apps)
+            if act is None or act.confirm or act.kind in ("session", "undo", "routine"):
+                continue  # risky or interactive steps are never replayed blindly
+            self.ui.note(f"{name} {i}/{len(steps)}", act.desc, 0)
+            await self._execute(act)
+            await asyncio.sleep(0.7)
+        return f"{name.capitalize()} done."
+
+    # ---- proactive -------------------------------------------------------------------------------
+    def _notified(self, app: str, summary: str, body: str):
+        if (not app or app.lower() == "whisperhoe" or self.session == "dictation" or self.busy
+                or self.hotkey_live or self.capturing):
+            return
+        key, now = (app, summary, body), time.monotonic()
+        if self._recent_notes.get(key, 0) > now - 15:
+            return
+        self._recent_notes = {k: t for k, t in self._recent_notes.items() if t > now - 60}
+        self._recent_notes[key] = now
+        body = re.sub(r"<[^>]+>", "", body)
+        text = f"{app}: {summary}" + (f". {body}" if body and body != summary else "")
+        self.ui.note("Notification", text[:180], 6)
+        self.say(text[:180])
+
+    async def _battery_watch(self):
+        from . import assist
+
+        warned = 101
+        while True:
+            await asyncio.sleep(120)
+            level = await self._run(assist.battery_level)
+            if level is None:
+                return
+            pct, charging = level
+            if charging:
+                warned = 101
+                continue
+            for limit in (15, 5):
+                if pct <= limit < warned:
+                    warned = limit
+                    msg = f"Battery is at {pct} percent. Plug in soon."
+                    self.ui.note("Battery", msg, 8)
+                    self.say(msg)
+                    break
 
     def _expire(self, action: Action):
         if self.pending is action and not self.busy:

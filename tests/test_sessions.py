@@ -180,6 +180,42 @@ class SessionTest(unittest.TestCase):
         self.assertEqual([r.kind for r in self.ran], ["url"])
         self.assertIn("Searching", msg)
 
+    def test_timer_set_status_ring_cancel(self):
+        a = self.app
+        rang = []
+        a.say = rang.append
+
+        async def flow():
+            a.loop = asyncio.get_running_loop()
+            msg = await a._execute(Action("timer", "Timer", {"seconds": 0.05, "label": "tea"}))
+            self.assertEqual(msg, "Timer set for 0 seconds for tea.")
+            self.assertIn("tea", a._timer(Action("timer_status", "")))
+            await asyncio.sleep(0.15)
+            self.assertEqual(rang, ["Reminder: tea."])
+            await a._execute(Action("timer", "Timer", {"seconds": 60, "label": ""}))
+            self.assertEqual(a._timer(Action("timer_cancel", "")), "Cancelled 1 timer.")
+        with mock.patch("whisperhoe.voice.chime", lambda: None):
+            asyncio.run(flow())
+
+    def test_routine_record_and_run(self):
+        a = self.app
+        a.source = "voice"
+        with mock.patch.object(app_mod, "ROUTINES", Path(tempfile.mkdtemp()) / "r.json"):
+            self.go(a._command("start recording routine study mode"))
+            self.go(a._command("volume badhao"))
+            self.go(a._command("naya tab"))
+            self.go(a._command("stop recording"))
+            self.assertEqual(a._routines(), {"study mode": ["volume badhao", "naya tab"]})
+            self.ran.clear()
+            with mock.patch.object(app_mod.asyncio, "sleep", mock.AsyncMock()):
+                self.go(a._command("study mode"))  # just the name runs it
+            self.assertEqual([x.kind for x in self.ran], ["volume", "keys"])
+
+    def test_quick_answers(self):
+        from whisperhoe.app import _answer
+        self.assertEqual(_answer({"what": "calc", "text": "25 * 48"}), "That's 1,200.")
+        self.assertIn("Battery", _answer({"what": "battery"}))
+
     def test_grid_zoom_and_click(self):
         a = self.app
         self.go(a._start_session("grid"))

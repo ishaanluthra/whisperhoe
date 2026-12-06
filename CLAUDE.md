@@ -36,6 +36,9 @@ Run with `whisperhoe` (launcher `~/.local/bin/whisperhoe` -> `uv run whisperhoe`
 - Dictation: `parser.dictation_edit` handles whole-utterance edits (new line, full stop, galat...). Grid/numbers: `hints.py` full-screen XShape-masked layer; `parser.parse_pick` reads numbers (raw words: Hindi teen=3 vs ten=10). Keys/workspaces/windows: `r_keys`, `r_window` (dwm defaults via `wm_mod`), `r_focus`. Undo: `App._undo_action`.
 - Latency: ~1.8 s per utterance is the large-v3 encoder on the GTX 1650 (fixed 30 s window), not decode settings.
 
+## Assistant features
+- `assist.py`: battery, system load, weather (wttr.in, network), safe calculator (AST, words -> ops), playerctl song, X selection/clipboard. Parser: `r_timer` (durations + clock phrases incl. baje/saade/sawa/paune), `r_ask`, `r_read` (only when nothing else named), `r_routine`. App: `_timer`/`_ring` (in-memory, call_later), routines in ~/.config/whisperhoe/routines.json (recorded from successful commands; risky/session steps skipped on replay; saying the name runs it), `notify.py` dbus-monitor watcher -> `_notified` (skips during dictation/busy, 15 s dedupe), `_battery_watch`.
+
 ## Layout
 - `app.py`: state machine (loading, idle, listening, thinking, confirming, error), dictate vs command flow
 - `commands/parser.py`: Hinglish rules -> `Action`; `executor.py` runs them; `apps.py` indexes .desktop files; `text.py` romanize, normalise, phonetic skeleton

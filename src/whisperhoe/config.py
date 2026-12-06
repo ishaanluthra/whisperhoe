@@ -46,6 +46,9 @@ class Config:
     # output
     paste: bool = True  # False = type with xdotool instead of clipboard paste
     plain_text: bool = True  # typed text: lowercase, no punctuation (False = as transcribed)
+    # proactive
+    speak_notifications: bool = True  # read desktop notifications aloud
+    battery_alerts: bool = True  # warn at 15% and 5% while unplugged
 
 
 def load() -> Config:

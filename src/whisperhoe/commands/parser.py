@@ -7,7 +7,7 @@ set of words present, not their order.
 import os
 import re
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timedelta
 from urllib.parse import quote_plus
 
 from rapidfuzz import fuzz
@@ -380,6 +380,166 @@ def number_in(words) -> int | None:
     return None
 
 
+# ---- timers and reminders --------------------------------------------------------------------
+UNITS = {"second": 1, "seconds": 1, "sec": 1, "secs": 1, "sekand": 1, "minute": 60, "minutes": 60,
+         "min": 60, "mins": 60, "minat": 60, "minut": 60, "minute.": 60, "hour": 3600, "hours": 3600,
+         "ghanta": 3600, "ghante": 3600, "ghanton": 3600, "hr": 3600, "hrs": 3600}
+FRACTIONS = {"aadha": 0.5, "adha": 0.5, "half": 0.5, "dedh": 1.5, "dhai": 2.5, "dhaai": 2.5}
+TIMER = _n("timer", "alarm", "countdown")
+REMIND = _n("remind", "reminder", "yaad", "dilana", "dila", "dilao", "remember")
+
+
+def _raw(words) -> list[str]:
+    return [re.sub(r"[^\w:]", "", w.lower()) for w in words]
+
+
+def duration_in(words) -> int | None:
+    """Seconds in '10 minute', 'aadha ghanta', 'half an hour', '1 hour 20 minutes'."""
+    raw, total = _raw(words), 0.0
+    for i, w in enumerate(raw):
+        if w not in UNITS:
+            continue
+        prev = raw[i - 1] if i else ""
+        prev2 = raw[i - 2] if i > 1 else ""
+        if prev.replace(".", "", 1).isdigit():
+            n = float(prev)
+        elif prev in NUMBER_WORDS:
+            n = NUMBER_WORDS[prev]
+        elif prev in FRACTIONS:
+            n = FRACTIONS[prev]
+        elif prev in ("a", "an", "ek") and prev2 in FRACTIONS:
+            n = FRACTIONS[prev2]
+        elif prev in ("a", "an", "ek"):
+            n = 1
+        else:
+            continue
+        total += n * UNITS[w]
+    return int(total) or None
+
+
+def clock_in(words, now: datetime | None = None) -> datetime | None:
+    """Next time matching '5 baje', '6 pm', '6:30', 'saade 6 baje', 'sawa 7', 'paune 9'."""
+    now = now or datetime.now()
+    raw = _raw(words)
+    for i, w in enumerate(raw):
+        m = re.fullmatch(r"(\d{1,2})(?::(\d{2}))?(am|pm)?", w)
+        if not m:
+            continue
+        nxt = raw[i + 1] if i + 1 < len(raw) else ""
+        suffix = m.group(3) or (nxt if nxt in ("am", "pm", "baje", "bje", "oclock") else "")
+        if not suffix and not m.group(2):
+            continue  # a bare number is not a time
+        hour, minute = int(m.group(1)), int(m.group(2) or 0)
+        prev = raw[i - 1] if i else ""
+        if prev == "saade":
+            minute = 30
+        elif prev == "sawa":
+            minute = 15
+        elif prev == "paune":
+            hour, minute = hour - 1, 45
+        if hour > 23 or minute > 59:
+            continue
+        if suffix == "pm" and hour < 12:
+            hour += 12
+        elif suffix == "am" and hour == 12:
+            hour = 0
+        cand = now.replace(hour=hour % 24, minute=minute, second=0, microsecond=0)
+        options = [cand] if suffix in ("am", "pm") or hour >= 12 else [cand, cand.replace(hour=hour + 12)]
+        future = [c for c in options if c > now] or [o + timedelta(days=1) for o in options]
+        return min(future)
+    return None
+
+
+_TIME_WORDS = _n("in", "at", "after", "baad", "pe", "par", "ko", "baje", "bje", "am", "pm", "saade",
+                 "sawa", "paune", "for", "of", "me", "mein", "ka", "ki", "ke", "set", "laga", "lagao",
+                 "start", "karo", "kar", "do", "dena", "that", "to", "a", "an", "about", "hai", "oclock")
+
+
+def r_timer(words, toks, low, apps):
+    """'10 minute ka timer', 'remind me in 20 minutes to drink water', '5 baje yaad dilana meeting'."""
+    if _hit(toks, TIMER) and _hit(toks, _n("cancel", "band", "stop", "hatao", "delete")):
+        return Action("timer_cancel", "Cancel timers")
+    if _hit(toks, TIMER) and _hit(toks, _n("kitna", "bacha", "left", "remaining", "status")):
+        return Action("timer_status", "Timers")
+    timer, remind = _hit(toks, TIMER), _hit(toks, REMIND)
+    if not (timer or remind):
+        return None
+    secs, at = duration_in(words), clock_in(words)
+    if not secs and not at:
+        return None
+    drop = TIMER | REMIND | _TIME_WORDS | FILLER | POSTPOS | _n("me", "mujhe", "please", *UNITS,
+                                                                 *FRACTIONS)
+    label = " ".join(w for w, t, r in zip(words, toks, _raw(words))
+                     if t not in drop and r not in NUMBER_WORDS and not re.fullmatch(r"[\d:]+(am|pm)?", r))
+    if at and not secs:
+        return Action("timer", f"Reminder at {at.strftime('%-I:%M %p')}",
+                      {"at": at.timestamp(), "label": label})
+    return Action("timer", "Timer", {"seconds": secs, "label": label})
+
+
+# ---- quick answers, reading, routines -----------------------------------------------------
+def r_ask(words, toks, low, apps):
+    """Battery, system load, weather, current song, maths."""
+    if _hit(toks, _n("battery", "charge", "charging")) and len(toks) <= 6:
+        return Action("ask", "Battery", {"what": "battery"})
+    if _hit(toks, _n("cpu", "ram", "memory", "processor")) and len(toks) <= 7:
+        return Action("ask", "System", {"what": "system"})
+    if _hit(toks, _n("weather", "mausam", "temperature", "barish", "rain", "forecast")) and not _hit(toks, SEARCH):
+        city = " ".join(_content(words, toks, FILLER, POSTPOS, _n(
+            "weather", "mausam", "temperature", "barish", "rain", "forecast", "kaisa", "kya", "hai",
+            "today", "aaj", "what", "is", "how", "the", "like", "outside", "bahar", "batao", "tell")))
+        return Action("ask", "Weather", {"what": "weather", "city": city})
+    if (_hit(toks, _n("song", "gaana", "gana", "track", "playing")) and
+            _hit(toks, _n("kaunsa", "konsa", "which", "what", "naam", "name", "kya"))):
+        return Action("ask", "Now playing", {"what": "song"})
+    from ..assist import to_expression
+
+    raw = " ".join(_raw(words))
+    nums = re.findall(r"\d+(?:\.\d+)?", raw) + [w for w in raw.split() if w in NUMBER_WORDS and w != "do"]
+    if (len(nums) >= 2 or "root" in raw) and to_expression(_words_to_digits(raw)):
+        return Action("ask", "Calculate", {"what": "calc", "text": _words_to_digits(raw)})
+    return None
+
+
+def _words_to_digits(text: str) -> str:
+    return " ".join(str(NUMBER_WORDS[w]) if w in NUMBER_WORDS and w != "do" else w for w in text.split())
+
+
+def r_read(words, toks, low, apps):
+    """'ye padh ke sunao', 'read this', 'clipboard me kya hai'."""
+    reading = _hit(toks, _n("padh", "padho", "padhke", "read", "sunao", "suna"))
+    if _hit(toks, _n("clipboard")) and (reading or _hit(toks, _n("kya", "what"))):
+        return Action("read", "Read clipboard", {"clipboard": True})
+    extra = set(toks) - _n("padh", "padho", "padhke", "read", "sunao", "suna", "ye", "yeh", "this", "it",
+                           "selected", "selection", "text", "isko", "ise", "out", "aloud", "loud", "ke",
+                           "kar", "karke", "mujhe", "me", "zara", "please", "to", "jo")
+    if reading and not extra:  # nothing else named ("gaane sunao" plays music instead)
+        return Action("read", "Read selection", {"clipboard": False})
+    return None
+
+
+ROUTINE = _n("routine", "routines", "macro", "mode")
+
+
+def r_routine(words, toks, low, apps):
+    """'start recording routine work mode', 'stop recording', 'run routine study', 'list routines'."""
+    if _hit(toks, _n("recording")) and _hit(toks, _n("stop", "band", "bas", "save", "end", "khatam")):
+        return Action("routine", "Save routine", {"op": "stop"})
+    if not _hit(toks, ROUTINE):
+        return None
+    name = " ".join(_content(words, toks, FILLER, POSTPOS, _n(
+        "routine", "routines", "macro", "record", "recording", "start", "shuru", "run", "chalao",
+        "chala", "play", "do", "list", "show", "batao", "kaun", "kon", "se", "sab", "all", "my",
+        "delete", "hatao", "remove", "new", "naya", "banao", "create", "the", "a")))
+    if _hit(toks, _n("record", "recording", "banao", "create", "new", "naya")):
+        return Action("routine", f"Record {name}", {"op": "record", "name": name}) if name else None
+    if _hit(toks, _n("delete", "hatao", "remove")):
+        return Action("routine", f"Delete {name}", {"op": "delete", "name": name}) if name else None
+    if _hit(toks, _n("list", "show", "batao", "kaun", "kon", "all", "sab")) or not name:
+        return Action("routine", "Routines", {"op": "list"})
+    return Action("routine", f"Run {name}", {"op": "run", "name": name})
+
+
 # ---- sessions, keys, windows, undo ---------------------------------------------------------
 WM_MOD = "alt"  # window-manager modifier; the app sets it from config
 SESSION_WORDS = {"dictation": _n("dictation", "dictate", "likhna", "likhte"),
@@ -620,7 +780,8 @@ def r_open(words, toks, low, apps):
     return None
 
 
-RULES = (r_shell, r_session, r_type, r_info, r_power, r_volume, r_media, r_tile, r_window, r_orb, r_browser,
+RULES = (r_shell, r_session, r_routine, r_timer, r_type, r_read, r_info, r_power, r_volume, r_media,
+         r_tile, r_window, r_ask, r_orb, r_browser,
          r_keys, r_undo, r_edit, r_screen, r_focus,
          r_search, r_play, r_close, r_open)
 

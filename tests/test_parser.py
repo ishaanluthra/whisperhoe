@@ -79,6 +79,27 @@ CASES = [
     ("Ctrl+C dabao", "keys", "ctrl+c"),
     ("alt tab", "keys", "alt+Tab"),
     ("press f5", "keys", "F5"),
+    ("10 minute ka timer lagao", "timer", "'seconds': 600"),
+    ("set a timer for 2 hours", "timer", "'seconds': 7200"),
+    ("aadha ghanta ka timer", "timer", "'seconds': 1800"),
+    ("remind me in 20 minutes to drink water", "timer", "'label': 'drink water'"),
+    ("20 minute baad yaad dilana pani peena", "timer", "'label': 'pani peena'"),
+    ("5 baje yaad dilana meeting", "timer", "'label': 'meeting'"),
+    ("timer cancel karo", "timer_cancel", ""),
+    ("battery kitni hai", "ask", "battery"),
+    ("cpu kitna use ho raha hai", "ask", "system"),
+    ("delhi ka weather kaisa hai", "ask", "'city': 'delhi'"),
+    ("kaunsa gaana chal raha hai", "ask", "song"),
+    ("25 into 48", "ask", "calc"),
+    ("what is fifteen percent of two hundred", "ask", "calc"),
+    ("ye padh ke sunao", "read", "'clipboard': False"),
+    ("read this", "read", "'clipboard': False"),
+    ("clipboard me kya hai", "read", "'clipboard': True"),
+    ("arijit singh ke gaane sunao", "screen", "arijit"),
+    ("start recording routine work mode", "routine", "'name': 'work mode'"),
+    ("stop recording", "routine", "'op': 'stop'"),
+    ("work mode routine chalao", "routine", "'op': 'run'"),
+    ("list routines", "routine", "'op': 'list'"),
     ("alt plus one", "keys", "alt+1"),
     ("Alt+2", "keys", "alt+2"),
     ("alt three", "keys", "alt+3"),
@@ -153,6 +174,16 @@ class ParserTest(unittest.TestCase):
         self.assertEqual(plain("I don't know!"), "i don't know")
         self.assertEqual(plain("Mail ishaan@gmail.com, okay?"), "mail ishaan@gmail.com okay")
         self.assertEqual(plain("\u201cKal\u201d - meeting hai."), "kal meeting hai")
+
+    def test_clock_parsing(self):
+        from datetime import datetime
+        from whisperhoe.commands.parser import clock_in
+        now = datetime(2026, 12, 6, 15, 0)
+        self.assertEqual(clock_in("5 baje".split(), now).hour, 17)
+        self.assertEqual(clock_in("saade 6 baje".split(), now).strftime("%H:%M"), "18:30")
+        self.assertEqual(clock_in("6 am".split(), now).strftime("%d %H"), "07 06")
+        self.assertEqual(clock_in("at 9:15".split(), now).strftime("%H:%M"), "21:15")
+        self.assertIsNone(clock_in("10 minute".split(), now))
 
     def test_answer(self):
         for t in ("haan", "haan kar do", "yes", "ha chalao"):
