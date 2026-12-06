@@ -83,7 +83,9 @@ def _score(target: str, cand: str, t_skel: str) -> float:
 
 
 _SYNONYMS = {"versus": "vs", "v": "vs", "and": "&", "number": "no"}
-_STOP = {"the", "a", "an", "of", "on", "in", "to", "wala", "wali", "wale", "ka", "ki", "ke"}
+_STOP = {"the", "a", "an", "of", "on", "in", "to", "wala", "wali", "wale", "ka", "ki", "ke", "by",
+         "from", "video", "videos", "song", "songs", "gana", "gane", "clip", "movie", "film",
+         "channel", "official", "full", "wala", "vala", "vali", "ko", "se", "pe", "par"}
 
 
 def _words_of(text: str) -> list[str]:
@@ -96,7 +98,8 @@ def _coverage(target_n: str, line: str) -> float:
     if not want or not have:
         return 0.0
     found = sum(max(fuzz.ratio(w, h) for h in have) >= 85 for w in want)
-    if found < len(want) and (len(want) < 4 or found / len(want) < 0.75):
+    need = len(want) if len(want) <= 2 else max(2, -(-len(want) * 6 // 10))  # most words, not all
+    if found < need:
         return 0.0
     return 100.0 * found / len(want)
 
@@ -170,7 +173,16 @@ def find_in(img: np.ndarray, target: str, nth: int = 1) -> tuple[int, int, str] 
     n_words = len(target_n.split())
     t_skel = skel(target)
     hits: list[tuple[float, int, int, str]] = []
-    for line, box, words in zip(res.txts, res.boxes, res.word_results):
+    rects = [_rect(b) for b in res.boxes]
+
+    def context(i: int) -> str:
+        """The line plus the lines just below it (channel name, views) for title matching."""
+        x, y, _, h = rects[i]
+        below = [res.txts[j] for j, (jx, jy, _, _) in enumerate(rects)
+                 if j != i and 0 < jy - y <= max(90, 4 * h) and abs(jx - x) < 400]
+        return " ".join([res.txts[i], *below[:3]])
+
+    for i, (line, box, words) in enumerate(zip(res.txts, res.boxes, res.word_results)):
         pts = [(w[0], np.array(w[2])) for w in words if w[2] is not None]
         if len(pts) >= n_words > 0:  # slide a window of the target's word count over the line
             for i in range(len(pts) - n_words + 1):
@@ -187,13 +199,15 @@ def find_in(img: np.ndarray, target: str, nth: int = 1) -> tuple[int, int, str] 
                 cx, cy = np.asarray(box).mean(axis=0)
                 hits.append((s, int(cx), int(cy), line))
         cov = _coverage(target_n, line)
-        if cov >= MIN_SCORE:  # titles: every spoken word appears somewhere in the line
+        if cov >= 50 and len(_words_of(target_n)) >= 2:  # context only adds to a matching line
+            cov = max(cov, _coverage(target_n, context(i)) - 5)
+        if cov >= 50:  # titles: most spoken words appear in the line (or just under it)
             cx, cy = np.asarray(box).mean(axis=0)
-            hits.append((cov - 0.02 * max(0, len(line.split()) - n_words), int(cx), int(cy), line))
+            hits.append((cov + 30 - 0.02 * max(0, len(line.split()) - n_words), int(cx), int(cy), line))
     if not hits:
         return None
     best = max(h[0] for h in hits)
-    near = sorted((h for h in hits if h[0] >= best - 6), key=lambda h: (h[2] // 24, h[1]))
+    near = sorted((h for h in hits if h[0] >= best - 2), key=lambda h: (h[2] // 24, h[1]))
     idx = nth - 1 if nth > 0 else len(near) + nth
     if not 0 <= idx < len(near):
         return None
