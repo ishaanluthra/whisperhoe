@@ -54,7 +54,8 @@ class EndpointerTest(unittest.TestCase):
 class NameTest(unittest.TestCase):
     def test_variants(self):
         for text, rest in (("Yoyo.", 0), ("Yo-yo, open YouTube.", 2), ("yo yo volume up", 2),
-                           ("Hey yoyo, type hello", 2), ("YoYo", 0)):
+                           ("Hey yoyo, type hello", 2), ("YoYo", 0), ("Wake up yoyo", 0),
+                           ("Wake up, yo-yo. Open Chrome", 2)):
             self.assertEqual(starts_with_name(text, "yoyo"), rest, text)
         for text in ("Yo, what's up man", "Young you", "Toyota is good", "I said yoyo later on"):
             self.assertIsNone(starts_with_name(text, "yoyo"), text)

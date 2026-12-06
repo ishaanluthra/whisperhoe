@@ -45,6 +45,15 @@ def submits_line(keys) -> bool:
     return False
 
 
+_BYE = {"bye", "bye bye", "byebye", "goodbye", "good bye", "bye yoyo", "bye bye yoyo", "tata",
+        "so jao", "stop listening", "bye jarvis"}
+
+
+def _is_bye(text: str) -> bool:
+    words = [w for w in "".join(c if c.isalnum() or c.isspace() else " " for c in romanize(text).lower()).split()]
+    return " ".join(words) in _BYE or " ".join(w for w in words if w not in ("ok", "okay", "thanks", "thank", "you")) in _BYE
+
+
 def _words(text: str) -> str:
     n = len(text.split())
     return f"Typed {n} word{'s' if n != 1 else ''}"
@@ -74,6 +83,7 @@ class App:
         self.session: str | None = None  # dictation | grid | numbers
         self.hotkey_live = False  # a hotkey owns the mic right now
         self.capturing = False  # hands-free command capture after the wake word
+        self.conversing = False  # after the wake name: keep taking commands until "bye-bye"
         self.speaking = False
         self.busy = False  # transcribing / acting
         self.listener = None
@@ -134,14 +144,17 @@ class App:
         self.rec = Recorder(self._on_level, self.cfg.input_device, self.cfg.preroll_s,
                             on_block=self._tap)
         self.rec.open()
+        bindings = {n: k for n, k in (("dictate", self.cfg.hotkey_dictate),
+                                      ("command", self.cfg.hotkey_command)) if k}
         hotkeys = HotkeyListener(
-            {"dictate": self.cfg.hotkey_dictate, "command": self.cfg.hotkey_command},
+            bindings,
             lambda n: asyncio.run_coroutine_threadsafe(self.on_press(n), self.loop),
             lambda n: asyncio.run_coroutine_threadsafe(self.on_release(n), self.loop),
         )
-        hotkeys.start()
-        hotkeys.ready.wait()
-        if hotkeys.error:
+        if bindings:  # no keys configured: grab nothing, every shortcut stays yours
+            hotkeys.start()
+            hotkeys.ready.wait()
+        if bindings and hotkeys.error:
             self._set("error")
             self.ui.note("Error", hotkeys.error, 0)
             raise SystemExit(f"[hotkey] {hotkeys.error}")
@@ -151,8 +164,7 @@ class App:
         wake = (self.cfg.wake_name.title() or self.cfg.wake_word.replace("_", " ").title()) if self.listener else None
         self.ui.note("", f"{hello} Say “{wake}”." if wake else hello, 5)
         self.say(hello)
-        print(f"[ready] wake: {wake or 'off'} | {self.cfg.hotkey_dictate}: dictate | "
-              f"{self.cfg.hotkey_command}: command")
+        print(f"[ready] wake: {wake or 'off'} | hotkeys: {bindings or 'none'}")
         try:
             await self._stop.wait()
         finally:
@@ -211,11 +223,13 @@ class App:
             lst.hold()  # only Right Alt + "yes" can confirm this one
         elif self.pending:
             lst.capture(max(1.0, self.pending_deadline - time.monotonic()), 0.6)
+        elif self.conversing:
+            lst.capture(None, self.cfg.command_silence_s)
         else:
             lst.listen_for_wake()
 
     def _settle(self):
-        if self.session:
+        if self.session or (self.conversing and not self.speaking):
             self._set("listening")
         elif self.pending:
             self._set("confirming")
@@ -233,9 +247,9 @@ class App:
             return
         if self.voice:
             self.voice.stop()
-        self.mode, self.capturing = "command", True
+        self.mode, self.capturing, self.conversing = "command", True, True
         self._set("listening")
-        self.ui.note("Listening", "Say a command\u2026", 0)
+        self.ui.note("Listening", "I'm listening. Say \u201cbye-bye\u201d when you're done.", 0)
         if not already:
             from .voice import chime
 
@@ -341,9 +355,16 @@ class App:
                     self.busy = False
                     self._wake()
                     return
+                self.mode, self.conversing = "command", True
+            if self.conversing and not self.session and not self.pending and _is_bye(text):
+                self.conversing = False
+                self.ui.note("", "Bye.", 2.5)
+                self.say("Bye.")
+                return
+            if self.conversing and not self.session and not self.pending:
                 self.mode = "command"
             if not text:
-                if not self.session:
+                if not self.session and not self.conversing:
                     self.ui.note("", "Didn't catch that.", 2)
             elif self.session == "dictation":
                 await self._dictate_more(text)
@@ -433,10 +454,12 @@ class App:
             huh = self.persona.huh()
             line = action.desc if action else huh
             self.ui.note("", line, 4)
-            self.say(line)
+            if not self.conversing:  # in conversation, background chatter shouldn't make me talk
+                self.say(line)
         elif action.confirm:
             self.pending = action
-            self.pending_needs_key = self.source == "voice" and not self.cfg.handsfree_risky and (
+            self.pending_needs_key = (self.source == "voice" and not self.cfg.handsfree_risky
+                                      and bool(self.cfg.hotkey_command)) and (
                 action.kind in ("shell", "power") or action.args.get("_terminal_submit", False))
             self.pending_deadline = time.monotonic() + self.cfg.confirm_timeout_s
             if self.pending_needs_key:

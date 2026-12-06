@@ -78,6 +78,8 @@ def starts_with_name(text: str, name: str) -> int | None:
 
     words = [re.sub(r"[^a-z0-9]", "", w.lower()) for w in text.split()]
     words = [w for w in words if w]
+    if words[:2] == ["wake", "up"]:  # "wake up yoyo"
+        words = words[2:]
     for i in range(min(2, len(words))):
         for span in (1, 2):
             cand = "".join(words[i:i + span])

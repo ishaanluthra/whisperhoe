@@ -66,6 +66,7 @@ class SessionTest(unittest.TestCase):
 
     def test_risky_by_voice_needs_hotkey(self):
         a = self.app
+        a.cfg.hotkey_command = "Alt_R"  # the safety gate needs a confirm key
         a.source = "voice"
         self.go(a._command("run ls"))
         self.assertTrue(a.pending and a.pending_needs_key)
@@ -86,6 +87,7 @@ class SessionTest(unittest.TestCase):
 
     def test_voice_enter_in_terminal_needs_hotkey(self):
         a = self.app
+        a.cfg.hotkey_command = "Alt_R"  # the safety gate needs a confirm key
         a.source = "voice"
         with mock.patch.object(app_mod, "is_terminal", lambda: True):
             self.go(a._command("press enter"))
@@ -119,6 +121,16 @@ class SessionTest(unittest.TestCase):
         a.stt.transcribe = lambda audio: "Yoyo, volume up"
         self.go(a._process(np.zeros(16000, np.float32), "voice", named=True))
         self.assertEqual([x.kind for x in self.ran], ["volume"])
+
+    def test_conversation_until_bye(self):
+        a = self.app
+        a.listener = None
+        a.conversing = True
+        for said in ("volume up", "naya tab", "Bye-bye."):
+            a.stt.transcribe = lambda audio, s=said: s
+            self.go(a._process(np.zeros(16000, np.float32), "voice"))
+        self.assertEqual([x.kind for x in self.ran], ["volume", "keys"])
+        self.assertFalse(a.conversing)
 
     def test_grid_zoom_and_click(self):
         a = self.app

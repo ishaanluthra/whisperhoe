@@ -16,8 +16,8 @@ class Config:
     prompt: str = "Kal meeting hai, report bhej dena. Theek hai bhai, main dekhta hoon."
     # one-key hotkeys (X keysym names, optional "ctrl+" style prefixes). Caps_Lock dictates,
     # Alt_R runs commands. Hold to talk, or tap to toggle. Caps Lock itself stops working.
-    hotkey_dictate: str = "Caps_Lock"
-    hotkey_command: str = "Alt_R"
+    hotkey_dictate: str = ""  # e.g. "Caps_Lock"; empty = no key is grabbed
+    hotkey_command: str = ""  # e.g. "Alt_R"; when set, risky voice actions confirm with it
     confirm_timeout_s: float = 20.0
     # spoken replies (piper TTS); voices live in ~/.local/share/whisperhoe/voices
     voice: bool = True
