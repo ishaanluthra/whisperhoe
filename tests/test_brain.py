@@ -36,6 +36,16 @@ class ParseTest(unittest.TestCase):
         self.assertTrue(_plan_is_risky([{"action": "open_url", "value": "https://www.google.com/search?q=x&exfil=1"}]))
         self.assertTrue(_plan_is_risky([{"action": "open_url", "value": "http://youtube.com"}]))
         self.assertTrue(_plan_is_risky([{"action": "click", "value": "Allow"}]))
+        for url in ("https://www.google.com/url?q=https://evil.example",  # open redirect
+                    "https://www.google.com/amp/s/evil.example",
+                    "https://www.google.com/search?q=https://evil.example/x",
+                    "https://www.google.com/search?q=evil.example",
+                    "https://evil.google.com.attacker.io/search?q=x",
+                    "https://www.youtube.com/redirect?q=https://evil.example"):
+            self.assertTrue(_plan_is_risky([{"action": "open_url", "value": url}]), url)
+        for url in ("https://www.youtube.com/results?search_query=lofi+beats", "https://www.google.com/search?q=weather",
+                    "https://www.github.com/", "https://github.com"):
+            self.assertFalse(_plan_is_risky([{"action": "open_url", "value": url}]), url)
 
 
 class BrainFlowTest(unittest.TestCase):

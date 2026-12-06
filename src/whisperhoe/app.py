@@ -68,16 +68,27 @@ _KNOWN_HOSTS = {"youtube.com", "google.com", "wikipedia.org", "github.com", "map
                 "linkedin.com", "chatgpt.com", "claude.ai", "translate.google.com", "drive.google.com"}
 
 
+_SEARCH_PAGES = {("www.google.com", "/search"): "q", ("www.youtube.com", "/results"): "search_query",
+                 ("en.wikipedia.org", "/w/index.php"): "search"}
+_LINKY = re.compile(r"https?:|//|%2f|%3a|www\.|\b[\w-]+\.[a-z]{2,}\b", re.I)  # links or domain-like text
+
+
 def _url_ok(url: str) -> bool:
-    """A well-known site, with at most a search query: safe for the brain to open on its own.
-    Unknown hosts or other parameters could carry screen data out, so those are confirmed."""
+    """Brain URLs are low trust (screen text could steer them). Without asking, only a known
+    site's homepage, or one exact search page whose query holds no link, may be opened.
+    Redirect pages (google.com/url, /amp/...) and anything else go through confirmation."""
     from urllib.parse import parse_qs, urlparse
 
     u = urlparse(url)
-    host = (u.hostname or "").removeprefix("www.").removeprefix("m.")
-    if u.scheme != "https" or not any(host == h or host.endswith("." + h) for h in _KNOWN_HOSTS):
+    if u.scheme != "https" or u.username or u.port or u.fragment:
         return False
-    return set(parse_qs(u.query)) <= {"q", "search_query", "query", "k", "hl"}
+    host, path, query = (u.hostname or ""), u.path or "/", parse_qs(u.query)
+    if path == "/" and not u.query:
+        return host in {f"www.{h}" for h in _KNOWN_HOSTS} | _KNOWN_HOSTS
+    key = _SEARCH_PAGES.get((host, path))
+    if not key or set(query) != {key} or len(query[key]) != 1:
+        return False
+    return not _LINKY.search(query[key][0])
 
 
 _JOINERS = {"and", "then", "phir", "fir", "baad", "after", "also", "plus"}
