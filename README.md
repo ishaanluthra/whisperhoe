@@ -76,3 +76,7 @@ Audio never leaves your computer. The learning files in `~/.local/share/whisperh
 ```bash
 uv run python -m unittest tests.test_parser tests.test_learn tests.test_persona
 ```
+
+## License
+
+[GPL-3.0](LICENSE)

@@ -3,6 +3,7 @@ name = "whisperhoe"
 version = "0.1.0"
 description = "Local voice dictation + voice agent with a Jarvis-style orb UI"
 requires-python = ">=3.12,<3.13"
+license = "GPL-3.0-or-later"
 dependencies = [
     "faster-whisper>=1.1.0",
     "sounddevice>=0.5.0",
