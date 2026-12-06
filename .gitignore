@@ -4,3 +4,7 @@ __pycache__/
 .ruff_cache/
 *.onnx
 *.onnx.json
+# never commit API keys
+brain_key
+*.key
+.env

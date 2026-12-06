@@ -49,7 +49,7 @@ class Config:
     # optional online brain for requests the rules can't handle (needs an API key, see README)
     brain: bool = True  # only used once a key exists
     brain_url: str = "https://api.groq.com/openai/v1/chat/completions"
-    brain_model: str = "llama-3.3-70b-versatile"
+    brain_model: str = "openai/gpt-oss-120b"
     brain_screen: bool = True  # send the focused window's labels/text with each brain request
     # proactive
     speak_notifications: bool = True  # read desktop notifications aloud

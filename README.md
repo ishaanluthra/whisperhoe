@@ -31,7 +31,7 @@ Local voice dictation and voice commands for Linux, in Hinglish (Hindi + English
 | Speech to text | [faster-whisper](https://github.com/SYSTRAN/faster-whisper) `large-v3-turbo` (GPU, CPU fallback), long speech split at pauses |
 | Commands | Rule-based Hinglish parser with fuzzy and phonetic matching (no LLM) |
 | Screen clicks | Accessibility tree (AT-SPI) first: instant, exact, knows icon names; [RapidOCR](https://github.com/RapidAI/RapidOCR) text + OpenCV tile/icon detection as fallback. Chromium-based browsers need `--force-renderer-accessibility` |
-| Brain (optional) | Any OpenAI-compatible chat API with tool calling (default Groq `llama-3.3-70b-versatile`), planning with whisperhoe's own actions |
+| Brain (optional) | Any OpenAI-compatible chat API with tool calling (default Groq `openai/gpt-oss-120b`), planning with whisperhoe's own actions |
 | Voice | [Piper](https://github.com/OHF-Voice/piper1-gpl) TTS, `en_GB-alan-medium` |
 | Overlay | PySide6 (Qt), cached sprites, adaptive frame rate (~2% CPU idle) |
 | Hotkeys / input | X11 `XGrabKey`, `xdotool`, `xclip` |
