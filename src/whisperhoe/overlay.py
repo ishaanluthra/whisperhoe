@@ -51,6 +51,7 @@ class Bridge(QObject):
     move_requested = Signal(float, float)
     grid_changed = Signal(int, int, int, int)
     hints_changed = Signal(list)
+    flash_changed = Signal(int, int, int, int)
 
     def state(self, s): self.state_changed.emit(s)
     def level(self, v): self.level_changed.emit(float(v))
@@ -58,6 +59,7 @@ class Bridge(QObject):
     def move(self, fx, fy): self.move_requested.emit(float(fx), float(fy))
     def grid(self, x, y, w, h): self.grid_changed.emit(int(x), int(y), int(w), int(h))
     def hints(self, items): self.hints_changed.emit(list(items))
+    def flash(self, x, y, w, h): self.flash_changed.emit(int(x), int(y), int(w), int(h))
 
 
 def compositor_running() -> bool:

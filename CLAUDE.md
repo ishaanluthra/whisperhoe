@@ -45,6 +45,7 @@ Run with `whisperhoe` (launcher `~/.local/bin/whisperhoe` -> `uv run whisperhoe`
 - Nothing blocking on the hotkey path or the Qt thread; transcription and execution use the executor.
 - New command = a rule in `parser.py` + a case in `tests/test_parser.py`. Anything destructive sets `confirm=True`.
 - Browser control is keyboard shortcuts on the focused browser (xdotool), not Playwright.
+- Clicking (`a11y.py` + `screen.py`): `screen.locate` tries the AT-SPI accessibility tree first (~30 ms, exact names incl. icon buttons, pressed via the element's action, no mouse), OCR as fallback with word-level positions (`_word_spots`: OCR glues neighbouring buttons into one line). One match: flash outline then press; several: numbers session "which one?"; none: YouTube fallback for play. `App._screen_click` caps it at 8 s. `a11y.enable()` sets org.a11y.Status IsEnabled at startup; Chromium/Helium still need `--force-renderer-accessibility`. OCR engine stays warm (30 min).
 - Screen interaction (`screen.py`): OCR text with title coverage matching, `tiles()` picture tiles (light/dark pages, ~35 ms), `icons()` unlabeled buttons for numbers mode; `r_tile` for "teesra video"; `r_play` clicks on-screen titles first, YouTube search as fallback.
 - Old screen note: "subscribe dabao", "teesra connect pe click karo" OCR the active window (`screen.py`, RapidOCR on ONNX, loads on first use, unloads after 90 s), fuzzy-match the spoken text and click it. Needs visible text: video thumbnails and icons are not matched. ~2 s per command.
 - Keep `PROGRESS.md` current.

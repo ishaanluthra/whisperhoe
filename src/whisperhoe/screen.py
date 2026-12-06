@@ -8,18 +8,97 @@ import logging
 import os
 import subprocess
 import threading
+from dataclasses import dataclass
 
 import numpy as np
 from rapidfuzz import fuzz
 
 from .commands.text import norm_phrase, skel
 
-IDLE_UNLOAD_S = 90
+IDLE_UNLOAD_S = 1800  # stay warm: a cold OCR load made clicks feel stuck
 MIN_SCORE = 80
 
 _engine = None
 _timer: threading.Timer | None = None
 _lock = threading.Lock()
+
+
+@dataclass
+class Target:
+    """Something clickable: its box on screen, its label, and (if from the accessibility tree)
+    the element itself so it can be pressed without the mouse."""
+    x: int
+    y: int
+    w: int
+    h: int
+    label: str
+    ref: object = None
+
+    @property
+    def center(self) -> tuple[int, int]:
+        return self.x + self.w // 2, self.y + self.h // 2
+
+
+def _a11y_elements() -> list:
+    try:
+        from . import a11y
+
+        return a11y.elements()
+    except Exception as exc:  # noqa: BLE001 - no tree / no bindings: OCR takes over
+        print(f"[a11y] {exc!r}")
+        return []
+
+
+def rank(target: str, items: list[tuple[str, Target]]) -> list[tuple[float, Target]]:
+    """Score labelled targets against the spoken words, best first."""
+    target_n = norm_phrase(target)
+    t_skel = skel(target)
+    n_words = len(target_n.split())
+    scored = []
+    for text, t in items:
+        s = _score(target_n, text, t_skel)
+        cov = _coverage(target_n, text)
+        if cov >= 50:
+            s = max(s, cov + 30 - 0.02 * max(0, len(text.split()) - n_words))
+        if s >= MIN_SCORE:
+            scored.append((s, t))
+    scored.sort(key=lambda st: -st[0])
+    return scored
+
+
+def locate(target: str, nth: int = 1) -> list[Target]:
+    """Candidates for a spoken target: the accessibility tree first (instant, exact, knows icon
+    names), OCR of the screen as the fallback. One entry = sure; several = ask which."""
+    els = _a11y_elements()
+    near: list[Target] = []
+    if els:
+        scored = rank(target, [(e.name, Target(e.x, e.y, e.w, e.h, e.name, e)) for e in els])
+        if scored:
+            best = scored[0][0]
+            near = [t for s, t in scored if s >= best - 2]
+    if not near:
+        img, ox, oy = _active_shot()
+        near = [Target(ox + x - 30, oy + y - 12, 60, 24, text) for x, y, text in find_all(img, target)]
+    seen, unique = set(), []
+    for t in sorted(near, key=lambda t: (t.center[1] // 24, t.center[0])):
+        key = (t.center[0] // 20, t.center[1] // 20)
+        if key not in seen:  # the same thing reported twice
+            seen.add(key)
+            unique.append(t)
+    if nth != 1 or len(unique) <= 1:
+        idx = nth - 1 if nth > 0 else len(unique) + nth
+        return [unique[idx]] if 0 <= idx < len(unique) else []
+    return unique
+
+
+def activate(t: Target, button: int = 1, count: int = 1):
+    """Press through the app when we can (exact, no mouse); otherwise click its centre."""
+    if t.ref is not None and button == 1 and count == 1:
+        from . import a11y
+
+        if a11y.press(t.ref):
+            return
+    click_at(*t.center, button, count)
 
 
 def _get_engine():
@@ -164,11 +243,33 @@ def icons(img: np.ndarray, avoid: list[tuple[int, int, int, int]]) -> list[tuple
     return out
 
 
+def _word_spots(target_n: str, pts) -> list[tuple[float, float, str]]:
+    """Where in an OCR line the spoken words are. OCR glues neighbouring buttons into one line
+    ("Subscribe Watch later Share Share"); clicking the line's middle hits the wrong one.
+    Single-word targets: one spot per matching word. Longer ones: the matched words' centre."""
+    want = _words_of(target_n)
+    matched = [(t, b) for t, b in pts
+               if want and _words_of(t) and max(fuzz.ratio(w, _words_of(t)[0]) for w in want) >= 85]
+    if not matched:
+        return []
+    if len(want) == 1:
+        return [(*b.mean(axis=0), t) for t, b in matched]
+    allpts = np.concatenate([b for _, b in matched])
+    return [(*allpts.mean(axis=0), " ".join(t for t, _ in matched))]
+
+
 def find_in(img: np.ndarray, target: str, nth: int = 1) -> tuple[int, int, str] | None:
     """(x, y, matched text) of the nth best on-screen match, in image coordinates."""
+    near = find_all(img, target)
+    idx = nth - 1 if nth > 0 else len(near) + nth
+    return near[idx] if 0 <= idx < len(near) else None
+
+
+def find_all(img: np.ndarray, target: str) -> list[tuple[int, int, str]]:
+    """All best-scoring OCR matches (x, y, text), in reading order."""
     res = _get_engine()(img, return_word_box=True)
     if not res.txts:
-        return None
+        return []
     target_n = norm_phrase(target)
     n_words = len(target_n.split())
     t_skel = skel(target)
@@ -202,16 +303,14 @@ def find_in(img: np.ndarray, target: str, nth: int = 1) -> tuple[int, int, str] 
         if cov >= 50 and len(_words_of(target_n)) >= 2:  # context only adds to a matching line
             cov = max(cov, _coverage(target_n, context(i)) - 5)
         if cov >= 50:  # titles: most spoken words appear in the line (or just under it)
-            cx, cy = np.asarray(box).mean(axis=0)
-            hits.append((cov + 30 - 0.02 * max(0, len(line.split()) - n_words), int(cx), int(cy), line))
+            score = cov + 30 - 0.02 * max(0, len(line.split()) - n_words)
+            for cx, cy, text in _word_spots(target_n, pts) or [(*np.asarray(box).mean(axis=0), line)]:
+                hits.append((score, int(cx), int(cy), text))
     if not hits:
-        return None
+        return []
     best = max(h[0] for h in hits)
     near = sorted((h for h in hits if h[0] >= best - 2), key=lambda h: (h[2] // 24, h[1]))
-    idx = nth - 1 if nth > 0 else len(near) + nth
-    if not 0 <= idx < len(near):
-        return None
-    return near[idx][1], near[idx][2], near[idx][3]
+    return [(h[1], h[2], h[3]) for h in near]
 
 
 def _overlay_rect() -> tuple[int, int, int, int] | None:
@@ -279,20 +378,27 @@ def click_text(target: str, nth: int = 1, button: int = 1, count: int = 1,
     return f"Click: {text}"
 
 
-def targets(limit: int = 90) -> list[tuple[int, int, str]]:
-    """Every readable thing in the active window, in reading order: (screen x, screen y, text)."""
+def targets(limit: int = 90) -> list[Target]:
+    """Everything clickable in the active window, in reading order: accessibility elements when
+    the app has a tree, otherwise text, picture tiles and icons found in a screenshot."""
+    els = _a11y_elements()
+    if len(els) >= 3:
+        found = [Target(e.x, e.y, e.w, e.h, e.name, e) for e in els]
+        found.sort(key=lambda t: (t.center[1] // 24, t.center[0]))
+        return found[:limit]
     img, x, y = _active_shot()
     pics = tiles(img)
-    found = [(x + tx + tw // 2, y + ty + th // 2, "video") for tx, ty, tw, th in pics]
+    found = [Target(x + tx, y + ty, tw, th, "video") for tx, ty, tw, th in pics]
     text_boxes: list[tuple[int, int, int, int]] = []
     res = _get_engine()(img)
     for text, box in zip(res.txts or (), res.boxes if res.boxes is not None else ()):
-        cx, cy = np.asarray(box).mean(axis=0)
+        bx, by, bw, bh = _rect(box)
+        cx, cy = bx + bw // 2, by + bh // 2
         in_pic = any(tx <= cx <= tx + tw and ty <= cy <= ty + th for tx, ty, tw, th in pics)
         if len(text.strip()) < 2 or in_pic:  # artwork text inside a thumbnail: the tile covers it
             continue
-        found.append((x + int(cx), y + int(cy), text))
-        text_boxes.append(_rect(box))
-    found += [(x + ix, y + iy, "icon") for ix, iy in icons(img, pics + text_boxes)]
-    found.sort(key=lambda t: (t[1] // 24, t[0]))
+        found.append(Target(x + bx, y + by, bw, bh, text))
+        text_boxes.append((bx, by, bw, bh))
+    found += [Target(x + ix - 10, y + iy - 10, 20, 20, "icon") for ix, iy in icons(img, pics + text_boxes)]
+    found.sort(key=lambda t: (t.center[1] // 24, t.center[0]))
     return found[:limit]

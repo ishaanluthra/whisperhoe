@@ -65,6 +65,7 @@ class NullUI:
     def move(self, fx, fy): pass
     def grid(self, x, y, w, h): pass
     def hints(self, items): pass
+    def flash(self, x, y, w, h): pass
     def note(self, label, text, seconds): print(f"[{label}] {text}")
 
 
@@ -92,7 +93,7 @@ class App:
         self._dict_started = False
         self._after_break = True
         self.grid_stack: list[tuple[int, int, int, int]] = []
-        self.targets: list[tuple[int, int, str]] = []
+        self.targets: list = []  # screen.Target, for the numbers session
         self._last_level_t = 0.0
 
     def stop(self):
@@ -112,6 +113,12 @@ class App:
         self.learn = Learner()
         self.persona = Persona()
         parser.WM_MOD = self.cfg.wm_mod
+        try:  # apps publish their buttons (for exact, instant clicks) once this flag is on
+            from . import a11y
+
+            a11y.enable()
+        except Exception as exc:  # noqa: BLE001 - OCR clicking still works
+            print(f"[a11y] off: {exc!r}")
         inject.PLAIN = self.cfg.plain_text
         inject.EXTRA_TERMINALS = {c.lower() for c in self.cfg.terminal_classes}
         if self.cfg.voice:
@@ -488,7 +495,36 @@ class App:
         if action.kind == "orb":  # the orb lives in the UI, not in the executor
             self.ui.move(*action.args["pos"])
             return action.desc
+        if action.kind == "screen":
+            return await self._screen_click(action)
         return await self._run(commands.run, action)
+
+    async def _screen_click(self, action: Action) -> str:
+        """Find it (accessibility tree, then OCR), show it, press it; ask if it's ambiguous."""
+        from . import screen
+
+        a = action.args
+        target, nth = a["target"], a.get("nth", 1)
+        self.ui.note("Click", f"Looking for {target}\u2026", 0)
+        try:
+            found = await asyncio.wait_for(self._run(screen.locate, target, nth), 8)
+        except asyncio.TimeoutError:
+            return f"Couldn't find {target} in time"
+        if not found:
+            if a.get("fallback_url"):  # "play X" that isn't on screen: search for it
+                await self._run(commands.run, Action("url", "Search", {"url": a["fallback_url"]}))
+                return f"Searching YouTube for {target}"
+            return f"Couldn't find {target} on screen"
+        if len(found) > 1:  # several equally good matches: let the user pick instead of guessing
+            self.targets = found[:20]
+            self.session = "numbers"
+            self.ui.hints([(*t.center, i + 1) for i, t in enumerate(self.targets)])
+            return f"I see {len(self.targets)}. Which number?"
+        t = found[0]
+        self.ui.flash(t.x, t.y, t.w, t.h)
+        await asyncio.sleep(0.2)  # let the outline show what is about to be clicked
+        await self._run(screen.activate, t, a.get("button", 1), a.get("count", 1))
+        return f"Clicked {t.label[:40]}"
 
     def _expire(self, action: Action):
         if self.pending is action and not self.busy:
@@ -556,7 +592,7 @@ class App:
                 self.say("Nothing to click here.")
                 return
             self.session = "numbers"
-            self.ui.hints([(x, y, i + 1) for i, (x, y, _) in enumerate(self.targets)])
+            self.ui.hints([(*t.center, i + 1) for i, t in enumerate(self.targets)])
             self.ui.note("Numbers", f"Say a number, 1 to {len(self.targets)}.", 0)
             self.say("Say a number.")
 
@@ -608,10 +644,11 @@ class App:
         n, button, count = pick["n"], pick["button"], pick["count"]
         if self.session == "numbers":
             if n and 1 <= n <= len(self.targets):
-                x, y, label = self.targets[n - 1]
-                await self._run(screen.click_at, x, y, button, count)
-                self.persona.last = Action("screen", f"Click: {label}")
-                self._end_session(f"Clicked {label[:40]}.")
+                t = self.targets[n - 1]
+                self.ui.flash(t.x, t.y, t.w, t.h)
+                await self._run(screen.activate, t, button, count)
+                self.persona.last = Action("screen", f"Click: {t.label}")
+                self._end_session(f"Clicked {t.label[:40]}.")
             else:
                 self.ui.note("Numbers", f"Say a number, 1 to {len(self.targets)}.", 0)
             return

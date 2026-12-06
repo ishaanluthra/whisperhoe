@@ -33,7 +33,9 @@ class SessionTest(unittest.TestCase):
             mock.patch.object(screen, "click_at", lambda x, y, b=1, c=1: self.clicks.append((x, y, b, c))),
             mock.patch.object(screen, "screen_size", lambda: (900, 900)),
             mock.patch.object(app_mod, "is_terminal", lambda: False),
-            mock.patch.object(screen, "targets", lambda: [(10, 10, "File"), (50, 10, "Edit")]),
+            mock.patch.object(screen, "targets", lambda: [screen.Target(0, 0, 20, 20, "File"),
+                                                          screen.Target(40, 0, 20, 20, "Edit")]),
+            mock.patch.object(screen, "activate", lambda t, b=1, c=1: self.clicks.append((*t.center, b, c))),
         ]
         for p in patches:
             p.start()
@@ -143,6 +145,31 @@ class SessionTest(unittest.TestCase):
             self.go(a._process(np.zeros(16000, np.float32), "voice"))
         self.assertEqual([x.kind for x in self.ran], ["volume", "keys"])
         self.assertFalse(a.conversing)
+
+    def test_screen_click_one_match_presses_it(self):
+        a = self.app
+        found = [screen.Target(100, 100, 40, 20, "Subscribe")]
+        with mock.patch.object(screen, "locate", lambda target, nth=1: found):
+            msg = self.go(a._execute(Action("screen", "Click subscribe", {"target": "subscribe", "nth": 1})))
+        self.assertEqual(self.clicks, [(120, 110, 1, 1)])
+        self.assertIn("Subscribe", msg)
+
+    def test_screen_click_ambiguous_asks_which(self):
+        a = self.app
+        found = [screen.Target(0, 0, 20, 20, "Share"), screen.Target(0, 300, 20, 20, "Share")]
+        with mock.patch.object(screen, "locate", lambda target, nth=1: found):
+            msg = self.go(a._execute(Action("screen", "Click share", {"target": "share", "nth": 1})))
+        self.assertEqual((a.session, len(a.targets), self.clicks), ("numbers", 2, []))
+        self.assertIn("Which", msg)
+        self.go(a._pick("do"))
+        self.assertEqual(self.clicks, [(10, 310, 1, 1)])
+
+    def test_play_falls_back_to_search(self):
+        a = self.app
+        with mock.patch.object(screen, "locate", lambda target, nth=1: []):
+            msg = self.go(a._execute(Action("screen", "Play x", {"target": "x", "fallback_url": "https://y"})))
+        self.assertEqual([r.kind for r in self.ran], ["url"])
+        self.assertIn("Searching", msg)
 
     def test_grid_zoom_and_click(self):
         a = self.app

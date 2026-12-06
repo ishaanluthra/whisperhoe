@@ -25,7 +25,7 @@ Local voice dictation and voice commands for Linux, in Hinglish (Hindi + English
 | Wake word | "yoyo": utterances cut at pauses, checked by Whisper `tiny.en` on CPU, confirmed by the main model. Optional [openWakeWord](https://github.com/dscripka/openWakeWord) model (`wake_word = "hey_jarvis"`) |
 | Speech to text | [faster-whisper](https://github.com/SYSTRAN/faster-whisper) `large-v3-turbo` (GPU, CPU fallback), long speech split at pauses |
 | Commands | Rule-based Hinglish parser with fuzzy and phonetic matching (no LLM) |
-| Screen clicks | [RapidOCR](https://github.com/RapidAI/RapidOCR) text + OpenCV picture-tile and icon detection on the active window |
+| Screen clicks | Accessibility tree (AT-SPI) first: instant, exact, knows icon names; [RapidOCR](https://github.com/RapidAI/RapidOCR) text + OpenCV tile/icon detection as fallback. Chromium-based browsers need `--force-renderer-accessibility` |
 | Voice | [Piper](https://github.com/OHF-Voice/piper1-gpl) TTS, `en_GB-alan-medium` |
 | Overlay | PySide6 (Qt), cached sprites, adaptive frame rate (~2% CPU idle) |
 | Hotkeys / input | X11 `XGrabKey`, `xdotool`, `xclip` |

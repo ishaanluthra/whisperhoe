@@ -4,7 +4,7 @@ The window is shaped (XShape mask) to just the lines and labels, so it works wit
 compositor and never hides or blocks what is underneath.
 """
 
-from PySide6.QtCore import QRect, QRectF, Qt
+from PySide6.QtCore import QRect, QRectF, Qt, QTimer
 from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPen, QRegion
 from PySide6.QtWidgets import QApplication, QWidget
 
@@ -23,6 +23,7 @@ class HintLayer(QWidget):
         self.setGeometry(QApplication.primaryScreen().geometry())
         self.grid: QRect | None = None
         self.items: list[tuple[int, int, str]] = []
+        self.box: QRect | None = None  # brief outline of what is about to be clicked
         self.font_grid = QFont("Sans")
         self.font_grid.setPixelSize(18)
         self.font_grid.setBold(True)
@@ -32,6 +33,7 @@ class HintLayer(QWidget):
         self.fm_hint = QFontMetrics(self.font_hint)
         bridge.grid_changed.connect(self.show_grid)
         bridge.hints_changed.connect(self.show_hints)
+        bridge.flash_changed.connect(self.show_flash)
 
     # ---- geometry -------------------------------------------------------------------------
     def _cells(self):
@@ -49,10 +51,13 @@ class HintLayer(QWidget):
         return QRect(x - w // 2, y - 9, w, 18)
 
     def _refresh(self):
-        if not self.grid and not self.items:
+        if not self.grid and not self.items and not self.box:
             self.hide()
             return
         region = QRegion()
+        if self.box:
+            outer = self.box.adjusted(-4, -4, 4, 4)
+            region = region.united(QRegion(outer).subtracted(QRegion(self.box.adjusted(-1, -1, 1, 1))))
         if self.grid:
             g = self.grid
             for i in range(4):
@@ -73,6 +78,15 @@ class HintLayer(QWidget):
         self.grid = QRect(x, y, w, h) if w > 0 and h > 0 else None
         self._refresh()
 
+    def show_flash(self, x: int, y: int, w: int, h: int):
+        self.box = QRect(x, y, w, h)
+        self._refresh()
+        QTimer.singleShot(450, self._end_flash)
+
+    def _end_flash(self):
+        self.box = None
+        self._refresh()
+
     def show_hints(self, items: list):
         self.items = [(int(x), int(y), str(label)) for x, y, label in items]
         self._refresh()
@@ -81,6 +95,8 @@ class HintLayer(QWidget):
     def paintEvent(self, _):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
+        if self.box:
+            p.fillRect(self.box.adjusted(-4, -4, 4, 4), QColor(90, 230, 200))
         if self.grid:
             p.fillRect(self.rect(), LINE)  # the mask leaves only the lines visible
             p.setFont(self.font_grid)
