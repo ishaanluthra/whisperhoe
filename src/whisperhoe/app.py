@@ -1,13 +1,25 @@
-"""Backend: hotkeys -> mic -> whisper -> (dictate | command), reporting to a UI object.
+"""Backend: mic -> whisper -> dictation / commands / voice sessions, reporting to a UI object.
 
-The UI object needs: state(str), level(float), note(label, text, seconds).
+Two ways in, one pipeline:
+  hands-free - say the wake word ("hey jarvis"), then speak; a pause ends the utterance
+  hotkeys    - hold Caps Lock (dictate) or Right Alt (command), or tap to toggle
+Sessions keep listening without the wake word until they end:
+  dictation  - everything you say is typed; editing words ("new line", "galat") act instead
+  grid       - a numbered 3x3 grid; say a number to zoom in, "click" to click
+  numbers    - every readable thing on screen gets a number; say it to click
+The UI object needs: state, level, note, move, grid, hints.
 """
 
 import asyncio
+import os
 import time
+
+import numpy as np
 
 from . import commands
 from .audio import SAMPLE_RATE, Recorder
+from .commands import parser
+from .commands.parser import Action
 from .commands.text import romanize
 from .config import Config
 from .hotkey import HotkeyListener
@@ -17,10 +29,17 @@ from .persona import Persona, greeting
 from .stt import Transcriber
 
 
+def _words(text: str) -> str:
+    n = len(text.split())
+    return f"Typed {n} word{'s' if n != 1 else ''}"
+
+
 class NullUI:
     def state(self, s): pass
     def level(self, v): pass
     def move(self, fx, fy): pass
+    def grid(self, x, y, w, h): pass
+    def hints(self, items): pass
     def note(self, label, text, seconds): print(f"[{label}] {text}")
 
 
@@ -29,11 +48,23 @@ class App:
         self.cfg = cfg
         self.ui = ui or NullUI()
         self.state = "loading"
-        self.mode = "dictate"
+        self.mode = "dictate"  # what the current utterance is for: dictate | command
         self.toggled = False
         self.press_t = 0.0
-        self.pending: commands.Action | None = None
+        self.pending: Action | None = None
         self.pending_deadline = 0.0
+        self.session: str | None = None  # dictation | grid | numbers
+        self.hotkey_live = False  # a hotkey owns the mic right now
+        self.capturing = False  # hands-free command capture after the wake word
+        self.speaking = False
+        self.busy = False  # transcribing / acting
+        self.listener = None
+        self.voice = None
+        self.last_typed = ""
+        self._dict_started = False
+        self._after_break = True
+        self.grid_stack: list[tuple[int, int, int, int]] = []
+        self.targets: list[tuple[int, int, str]] = []
         self._last_level_t = 0.0
 
     def stop(self):
@@ -42,27 +73,43 @@ class App:
         except RuntimeError:  # loop already closed
             pass
 
+    # ---- startup -----------------------------------------------------------------------------
     async def run(self):
         self.loop = asyncio.get_running_loop()
         self._stop = asyncio.Event()
         self._set("loading")
-        self.stt = await self.loop.run_in_executor(None, Transcriber, self.cfg)
-        self.apps = await self.loop.run_in_executor(None, commands.AppIndex)
+        run = self.loop.run_in_executor
+        self.stt = await run(None, Transcriber, self.cfg)
+        self.apps = await run(None, commands.AppIndex)
         self.learn = Learner()
         self.persona = Persona()
-        self.voice = None
+        parser.WM_MOD = self.cfg.wm_mod
         if self.cfg.voice:
             try:
                 from .voice import Voice
 
-                self.voice = await self.loop.run_in_executor(
-                    None, Voice, self.cfg.voice_name, self.ui.level, self._on_speaking)
+                self.voice = await run(None, Voice, self.cfg.voice_name, self.ui.level,
+                                       self._on_speaking)
             except Exception as exc:  # noqa: BLE001 - voice is optional
                 print(f"[voice] off: {exc!r}")
+        if self.cfg.wake:
+            try:
+                from .listen import Listener
+
+                soon = self.loop.call_soon_threadsafe
+                self.listener = await run(None, lambda: Listener(
+                    self.cfg.wake_word, self.cfg.wake_threshold,
+                    on_wake=lambda: soon(self._wake),
+                    on_utterance=lambda a: soon(lambda: asyncio.ensure_future(self._process(a))),
+                    on_timeout=lambda: soon(self._capture_timeout)))
+                self.listener.start()
+            except Exception as exc:  # noqa: BLE001 - hotkeys still work
+                print(f"[wake] off: {exc!r}")
         self.stt.hotwords = self.learn.hotwords()
         print(f"[stt] {self.cfg.model} on {self.stt.device}; {len(self.apps.apps)} apps indexed")
 
-        self.rec = Recorder(self._on_level, self.cfg.input_device, self.cfg.preroll_s)
+        self.rec = Recorder(self._on_level, self.cfg.input_device, self.cfg.preroll_s,
+                            on_block=self._tap)
         self.rec.open()
         hotkeys = HotkeyListener(
             {"dictate": self.cfg.hotkey_dictate, "command": self.cfg.hotkey_command},
@@ -76,16 +123,19 @@ class App:
             self.ui.note("Error", hotkeys.error, 0)
             raise SystemExit(f"[hotkey] {hotkeys.error}")
 
-        self._set("idle")
         hello = greeting()
-        self.ui.note("", hello, 4)
+        self._settle()
+        wake = self.cfg.wake_word.replace("_", " ").title() if self.listener else None
+        self.ui.note("", f"{hello} Say “{wake}”." if wake else hello, 5)
         self.say(hello)
-        print(f"[ready] {self.cfg.hotkey_dictate}: dictate | {self.cfg.hotkey_command}: command")
+        print(f"[ready] wake: {wake or 'off'} | {self.cfg.hotkey_dictate}: dictate | "
+              f"{self.cfg.hotkey_command}: command")
         try:
             await self._stop.wait()
         finally:
             self.rec.close()
 
+    # ---- plumbing ----------------------------------------------------------------------------
     def _set(self, state: str):
         self.state = state
         self.ui.state(state)
@@ -96,57 +146,134 @@ class App:
             self._last_level_t = now
             self.ui.level(min(1.0, rms * 8))
 
+    def _tap(self, block: np.ndarray):  # audio thread
+        lst = self.listener
+        if lst:
+            lst.feed(block)
+            if lst.mode == "capture":
+                self._on_level(float(np.sqrt(np.mean(block * block))))
+
     def say(self, text: str):
-        if self.voice:
+        if self.voice and text:
             self.voice.say(text)
 
-    def _on_speaking(self, speaking: bool):  # called from the voice thread
+    def _on_speaking(self, speaking: bool):  # voice thread
         def apply():
-            if speaking and self.state == "idle":
-                self._set("speaking")
-            elif not speaking and self.state == "speaking":
-                self._set("idle")
+            self.speaking = speaking
+            if speaking:
+                if self.listener and not self.capturing:
+                    self.listener.hold()  # never listen to ourselves
+                if self.state == "idle":
+                    self._set("speaking")
+            else:
+                if self.state == "speaking":
+                    self._set("idle")
+                self._arm()
         self.loop.call_soon_threadsafe(apply)
 
+    def _arm(self):
+        """Point the hands-free listener at whatever should come next."""
+        lst = self.listener
+        if not lst or self.capturing:
+            return
+        if self.hotkey_live or self.busy or self.speaking:
+            lst.hold()
+        elif self.session == "dictation":
+            lst.capture(None, self.cfg.dictation_silence_s)
+        elif self.session:
+            lst.capture(self.cfg.session_timeout_s, 0.6)
+        elif self.pending:
+            lst.capture(max(1.0, self.pending_deadline - time.monotonic()), 0.6)
+        else:
+            lst.listen_for_wake()
+
+    def _settle(self):
+        if self.session:
+            self._set("listening")
+        elif self.pending:
+            self._set("confirming")
+        else:
+            self._set("speaking" if self.speaking else "idle")
+        self._arm()
+
+    # ---- hands-free ------------------------------------------------------------------------
+    def _wake(self):
+        if self.hotkey_live or self.busy or self.session or self.pending:
+            self._arm()
+            return
+        from .voice import chime
+
+        if self.voice:
+            self.voice.stop()
+        chime()
+        self.mode, self.capturing = "command", True
+        self._set("listening")
+        self.ui.note("Listening", "Say a command…", 0)
+        self.listener.capture(5.0, self.cfg.command_silence_s, skip_s=0.15)
+
+    def _capture_timeout(self):
+        self.capturing = False
+        if self.session in ("grid", "numbers"):
+            self._end_session("Closed.")
+        elif self.pending:
+            self.pending = None
+            self.ui.note("", "Confirmation timed out.", 2.5)
+        elif self.state == "listening":
+            self.ui.note("", "Didn't hear anything.", 2)
+        self._settle()
+
+    # ---- hotkeys ---------------------------------------------------------------------------
     async def on_press(self, name: str):
         if self.voice:
             self.voice.stop()  # barge in: your voice beats mine
-        if self.state == "speaking":
-            self.state = "idle"
-        if self.state == "listening" and self.toggled:
-            await self._finish()
+        if self.hotkey_live and self.toggled:
+            await self._finish_hotkey()
             return
-        if self.state == "confirming" and name != "command":
+        if self.busy or (self.pending and name != "command"):
             return
-        if self.state not in ("idle", "confirming"):
+        if self.session:  # any hotkey ends a voice session
+            self._end_session("Stopped.")
+            self._settle()
             return
+        self.capturing = False
+        if self.listener:
+            self.listener.hold()
+        self.hotkey_live = True
         self.mode, self.toggled, self.press_t = name, False, time.monotonic()
         self.rec.begin()
         self._set("listening")
         self._cap = self.loop.call_later(self.cfg.max_record_s, self._cap_hit)
         if self.pending:
-            self.ui.note("Confirm", f"{self.pending.desc}  (haan / nahi)", 0)
+            self.ui.note("Confirm \u00b7 yes or no", self.pending.desc, 0)
         else:
-            self.ui.note("Command" if name == "command" else "Dictate", "boliye...", 0)
+            self.ui.note("Command" if name == "command" else "Dictate", "Listening\u2026", 0)
 
     async def on_release(self, name: str):
-        if self.state != "listening":
+        if not self.hotkey_live:
             return
         if not self.toggled and (time.monotonic() - self.press_t) * 1000 < self.cfg.tap_ms:
             self.toggled = True  # quick tap: keep listening until next press
             return
-        await self._finish()
+        await self._finish_hotkey()
 
     def _cap_hit(self):
-        if self.state == "listening":  # forgotten toggle: stop and use what we have
-            asyncio.ensure_future(self._finish())
+        if self.hotkey_live:  # forgotten toggle: stop and use what we have
+            asyncio.ensure_future(self._finish_hotkey())
 
-    async def _finish(self):
-        if self.state != "listening":
+    async def _finish_hotkey(self):
+        if not self.hotkey_live:
             return
         self._cap.cancel()
         audio = self.rec.end()
-        self.toggled = False
+        self.toggled = self.hotkey_live = False
+        await self._process(audio)
+
+    # ---- one utterance, whatever brought it in ----------------------------------------------
+    async def _process(self, audio: np.ndarray):
+        self.capturing = False
+        self.busy = True
+        if self.listener:
+            self.listener.hold()
         self._set("thinking")
         t0 = time.monotonic()
         try:
@@ -155,17 +282,16 @@ class App:
             text = await asyncio.wait_for(
                 self.loop.run_in_executor(None, self.stt.transcribe, audio), budget)
             ms = int((time.monotonic() - t0) * 1000)
-            print(f"[{ms}ms] {self.mode}: {text!r}")
+            print(f"[{ms}ms] {self.session or self.mode}: {text!r}")
             if not text:
-                self.ui.note("", "kuch suna nahi", 2.5)
-                self._back()
+                if not self.session:
+                    self.ui.note("", "Didn't catch that.", 2)
+            elif self.session == "dictation":
+                await self._dictate_more(text)
+            elif self.session:
+                await self._pick(text)
             elif self.mode == "dictate":
-                text = romanize(text)
-                self.learn.note_dictation(text)
-                self.stt.hotwords = self.learn.hotwords()
-                await self.loop.run_in_executor(None, type_text, text, self.cfg.paste)
-                self.ui.note("Typed", text, 4)
-                self._back()
+                await self._type(text)
             else:
                 await self._command(text)
         except Exception as exc:  # noqa: BLE001 - keep the daemon alive
@@ -173,20 +299,31 @@ class App:
             self.pending = None
             self._set("error")
             self.ui.note("Error", (str(exc) or type(exc).__name__)[:80], 3)
-            await asyncio.sleep(2)
-            self._set("idle")
+            await asyncio.sleep(1.5)
+        finally:
+            self.busy = False
+            self._settle()
 
-    def _back(self):
-        self._set("confirming" if self.pending else "idle")
+    async def _run(self, fn, *args):
+        return await self.loop.run_in_executor(None, fn, *args)
 
+    async def _type(self, text: str):
+        text = romanize(text)
+        self.learn.note_dictation(text)
+        self.stt.hotwords = self.learn.hotwords()
+        await self._run(type_text, text, self.cfg.paste)
+        self.ui.note("Typed", _words(text), 4)
+        self.persona.last = Action("type", "Typed", {"text": text})
+
+    # ---- commands ----------------------------------------------------------------------------
     async def _command(self, text: str):
         if self.pending:
             action, self.pending = self.pending, None
             ans = commands.answer(text)
             if time.monotonic() > self.pending_deadline:
-                self.ui.note("", "time out, dobara bolo", 3)
+                self.ui.note("", "Confirmation timed out.", 3)
             elif ans == "yes":
-                msg = await self.loop.run_in_executor(None, commands.run, action)
+                msg = await self._execute(action)
                 self.learn.log(action.desc, action.desc, not failed(msg))  # risky: logged, not learned
                 label, caption, spoken = self.persona.ran(action, msg)
                 self.ui.note(label, caption, 4)
@@ -194,7 +331,6 @@ class App:
             else:
                 self.ui.note("Cancel", "Okay, cancelled.", 2.5)
                 self.say("Okay, cancelled.")
-            self._set("idle")
             return
         action, via_alias = self.persona.resolve(text) or commands.parse(text, self.apps), False
         if action is None or action.kind == "miss":  # learned aliases only fill gaps
@@ -202,17 +338,28 @@ class App:
             retry = commands.parse(alt, self.apps) if alt != text else None
             if retry and retry.kind != "miss":
                 action, via_alias = retry, True
+        if action is not None and action.kind == "session":
+            await self._start_session(action.args["name"])
+            return
+        if action is not None and action.kind == "undo":
+            action = self._undo_action()
+            if action is None:
+                self.ui.note("Undo", "Nothing I can undo.", 3)
+                self.say("Nothing I can undo.")
+                return
+        await self._dispatch(action, text, via_alias)
+
+    async def _dispatch(self, action: Action | None, text: str, via_alias: bool = False):
         if action is None or action.kind == "miss":
             self.learn.result(text, None, False)
             huh = self.persona.huh()
-            self.ui.note(action.desc if action else huh, text, 4)
-            self.say(huh if action is None else "I couldn't find that.")
-            self._set("idle")
+            line = action.desc if action else huh
+            self.ui.note("", line, 4)
+            self.say(line)
         elif action.confirm:
             self.pending = action
             self.pending_deadline = time.monotonic() + self.cfg.confirm_timeout_s
-            self._set("confirming")
-            self.ui.note("Confirm?  haan / nahi", action.desc, 0)
+            self.ui.note("Confirm \u00b7 yes or no", action.desc, 0)
             self.say(self.persona.confirm_line(action))
             self.loop.call_later(self.cfg.confirm_timeout_s, self._expire, action)
         else:
@@ -221,17 +368,145 @@ class App:
             self.stt.hotwords = self.learn.hotwords()
             label, caption, spoken = self.persona.ran(action, msg)
             self.ui.note(label, caption, 4)
-            self._set("idle")
             self.say(spoken)
 
-    async def _execute(self, action) -> str:
+    async def _execute(self, action: Action) -> str:
         if action.kind == "orb":  # the orb lives in the UI, not in the executor
             self.ui.move(*action.args["pos"])
             return action.desc
-        return await self.loop.run_in_executor(None, commands.run, action)
+        return await self._run(commands.run, action)
 
-    def _expire(self, action):
-        if self.pending is action and self.state == "confirming":
+    def _expire(self, action: Action):
+        if self.pending is action and not self.busy:
             self.pending = None
-            self.ui.note("", "confirm time out", 2.5)
-            self._set("idle")
+            self.capturing = False
+            self.ui.note("", "Confirmation timed out.", 2.5)
+            self._settle()
+
+    def _undo_action(self) -> Action | None:
+        """The inverse of the last thing we did, where one exists."""
+        last = self.persona.last
+        if last is None:
+            return None
+        k, a = last.kind, last.args
+        if k == "app":
+            app = a["app"]
+            return Action("killapp", f"Close {app.name}?",
+                          {"names": [app.name, os.path.basename(app.exec[0])]}, confirm=True)
+        if k == "url":
+            return Action("keys", "Close tab", {"keys": ["ctrl+w"]})
+        if k == "type" and a.get("text"):
+            return Action("keys", "Delete typed text", {"keys": ["BackSpace"], "repeat": len(a["text"])})
+        if k == "volume":
+            args = list(a["args"])
+            flip = {"1": "0", "0": "1"}
+            if args[-1][:1] in "+-":
+                args[-1] = ("-" if args[-1][0] == "+" else "+") + args[-1][1:]
+            elif args[-1] in flip:
+                args[-1] = flip[args[-1]]
+            else:
+                return None
+            return Action("volume", "Volume back", {"args": args})
+        if k == "killapp":
+            hit = self.apps.find(a["names"][0])
+            return Action("app", f"Opening {hit[0].name}", {"app": hit[0]}) if hit else None
+        if k == "keys":
+            return Action("keys", "Undo", {"keys": ["ctrl+z"]})
+        return None
+
+    # ---- sessions ------------------------------------------------------------------------------
+    async def _start_session(self, name: str):
+        from . import screen
+
+        if name == "dictation":
+            self.session, self.last_typed = "dictation", ""
+            self._dict_started, self._after_break = False, True
+            self.ui.note("Dictation", "Typing everything you say. “Stop dictation” to end.", 0)
+            self.say("Dictation on.")
+        elif name == "grid":
+            w, h = await self._run(screen.screen_size)
+            self.grid_stack = [(0, 0, w, h)]
+            self.session = "grid"
+            self.ui.grid(0, 0, w, h)
+            self.ui.note("Grid", "Say a number to zoom in, then “click”.", 0)
+            self.say("Say a number.")
+        else:
+            self.ui.note("Numbers", "Reading the screen…", 0)
+            self.targets = await self._run(screen.targets)
+            if not self.targets:
+                self.ui.note("Numbers", "Nothing to click here.", 3)
+                self.say("Nothing to click here.")
+                return
+            self.session = "numbers"
+            self.ui.hints([(x, y, i + 1) for i, (x, y, _) in enumerate(self.targets)])
+            self.ui.note("Numbers", f"Say a number, 1 to {len(self.targets)}.", 0)
+            self.say("Say a number.")
+
+    def _end_session(self, message: str):
+        self.session = None
+        self.grid_stack, self.targets = [], []
+        self.ui.grid(0, 0, 0, 0)
+        self.ui.hints([])
+        self.ui.note("", message, 2.5)
+        self.say(message)
+
+    async def _dictate_more(self, text: str):
+        edit = parser.dictation_edit(text)
+        if edit:
+            kind, payload = edit
+            if kind == "stop":
+                self._end_session("Dictation off.")
+            elif kind == "undo":
+                if self.last_typed:
+                    await self._run(commands.run, Action(
+                        "keys", "Undo", {"keys": ["BackSpace"], "repeat": len(self.last_typed)}))
+                    self.last_typed = ""
+                self.ui.note("Dictation", "Removed that.", 0)
+            elif kind == "keys":
+                await self._run(commands.run, Action("keys", payload, {"keys": payload.split()}))
+                self.last_typed, self._after_break = "", True
+            else:
+                await self._run(type_text, payload, self.cfg.paste)
+                self.last_typed = payload
+            return
+        text = romanize(text)
+        chunk = ("" if self._after_break or not self._dict_started else " ") + text
+        await self._run(type_text, chunk, self.cfg.paste)
+        self.last_typed, self._dict_started, self._after_break = chunk, True, False
+        self.learn.note_dictation(text)
+        self.ui.note("Dictation", _words(text), 0)
+
+    async def _pick(self, text: str):
+        from . import screen
+
+        pick = parser.parse_pick(text)
+        if pick["cancel"]:
+            self._end_session("Closed.")
+            return
+        n, button, count = pick["n"], pick["button"], pick["count"]
+        if self.session == "numbers":
+            if n and 1 <= n <= len(self.targets):
+                x, y, label = self.targets[n - 1]
+                await self._run(screen.click_at, x, y, button, count)
+                self.persona.last = Action("screen", f"Click: {label}")
+                self._end_session(f"Clicked {label[:40]}.")
+            else:
+                self.ui.note("Numbers", f"Say a number, 1 to {len(self.targets)}.", 0)
+            return
+        x, y, w, h = self.grid_stack[-1]
+        if pick["back"] and len(self.grid_stack) > 1:
+            self.grid_stack.pop()
+        elif n and 1 <= n <= 9:
+            r, c = divmod(n - 1, 3)
+            self.grid_stack.append((x + c * w // 3, y + r * h // 3, w // 3, h // 3))
+        elif not pick["click"]:
+            self.ui.note("Grid", "Say a number 1 to 9, “click”, or “cancel”.", 0)
+            return
+        if pick["click"]:
+            gx, gy, gw, gh = self.grid_stack[-1]
+            await self._run(screen.click_at, gx + gw // 2, gy + gh // 2, button, count)
+            self.persona.last = Action("screen", "Grid click")
+            self._end_session("Clicked.")
+            return
+        self.ui.grid(*self.grid_stack[-1])
+        self.ui.note("Grid", "Another number, or “click”.", 0)

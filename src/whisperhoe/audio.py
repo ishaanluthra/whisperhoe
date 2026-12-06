@@ -11,8 +11,9 @@ BLOCK = 512  # 32 ms
 
 
 class Recorder:
-    def __init__(self, on_level, device=None, preroll_s: float = 0.3):
+    def __init__(self, on_level, device=None, preroll_s: float = 0.3, on_block=None):
         self._on_level = on_level
+        self._on_block = on_block  # every block, always (hands-free listener)
         self._lock = threading.Lock()
         self._chunks: list[np.ndarray] = []
         self._active = False
@@ -41,6 +42,8 @@ class Recorder:
             else:
                 self._preroll.append(block)
             active = self._active
+        if self._on_block:
+            self._on_block(block)
         if active:
             self._on_level(float(np.sqrt(np.mean(block * block))))
 

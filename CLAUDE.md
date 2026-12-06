@@ -5,6 +5,8 @@ Local Hinglish voice dictation and rule-based voice commands, with a Jarvis-styl
 Run with `whisperhoe` (launcher `~/.local/bin/whisperhoe` -> `uv run whisperhoe`). `whisperhoe stop` quits it. Flags: `--no-ui` (headless), `--model <name>`, `--file <16k mono wav>`. Tests: `uv run python -m unittest tests.test_parser`.
 
 ## Behaviour
+- Hands-free (`listen.py`): openWakeWord `hey_jarvis` on the always-open mic, then an energy end-pointer captures until a pause. Listener modes wake/capture/hold; it holds while we speak, transcribe or a hotkey owns the mic (`App._arm` decides). Sessions (dictation, grid, numbers) keep capturing without the wake word.
+- Output language: everything shown or spoken is English (user speaks Hinglish). Keep new Action descs and messages English; failures start with "Couldn't find" (learn.failed).
 - Caps Lock (hold with left pinky) = dictate: speech is pasted into the focused window (Ctrl+V, Ctrl+Shift+V in terminals), clipboard restored.
 - Right Alt = command: speech is parsed into an action. Safe actions run at once; risky ones (shell, close window/app, power) show the exact action on the orb and wait for "haan"/"nahi" spoken with the command key (times out after 20 s).
 - Both keys are single keys, one hand each: hold to talk, or tap quickly to toggle. Caps Lock stops toggling caps (use Shift). Change via `hotkey_dictate` / `hotkey_command` in config (X keysym names; Ctrl+Alt+Space is taken by another app here).
@@ -27,6 +29,10 @@ Run with `whisperhoe` (launcher `~/.local/bin/whisperhoe` -> `uv run whisperhoe`
 ## Learning (`learn.py`, files in `~/.local/share/whisperhoe/`)
 - Failed command + successful rephrase within 20 s -> alias (only used when the parser fails; risky/confirm actions never learned). Names you use feed whisper `hotwords`. `history.jsonl` logs commands only, never dictated text. `whisperhoe learned` lists, `whisperhoe forget <phrase|word|all>` removes.
 - Closing windows (`commands/windows.py`) sends WM_DELETE_WINDOW via Xlib (xdotool windowquit does nothing under dwm), SIGTERM fallback. It closes every window whose class/title matches, after confirmation.
+
+## Sessions and control
+- Dictation: `parser.dictation_edit` handles whole-utterance edits (new line, full stop, galat...). Grid/numbers: `hints.py` full-screen XShape-masked layer; `parser.parse_pick` reads numbers (raw words: Hindi teen=3 vs ten=10). Keys/workspaces/windows: `r_keys`, `r_window` (dwm defaults via `wm_mod`), `r_focus`. Undo: `App._undo_action`.
+- Latency: ~1.8 s per utterance is the large-v3 encoder on the GTX 1650 (fixed 30 s window), not decode settings.
 
 ## Layout
 - `app.py`: state machine (loading, idle, listening, thinking, confirming, error), dictate vs command flow

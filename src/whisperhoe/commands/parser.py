@@ -121,7 +121,7 @@ def r_shell(words, toks, low, apps):
     if m and not m2 and apps.find(cmd) and apps.find(cmd)[1] >= 85:
         return None  # "run chrome" = open the app
     risky = bool(re.search(r"\b(rm|sudo|dd|mkfs|shutdown|reboot|chmod|chown|kill|pkill)\b", cmd))
-    return Action("shell", f"{'RISKY ' if risky else ''}Command: {cmd}", {"cmd": cmd}, confirm=True)
+    return Action("shell", f"{'Risky! ' if risky else ''}Run {cmd}?", {"cmd": cmd}, confirm=True)
 
 
 def r_type(words, toks, low, apps):
@@ -134,26 +134,26 @@ def r_type(words, toks, low, apps):
         if not end or toks[end - 1] not in TYPE:
             return None
         text = " ".join(words[:end - 1])
-    return Action("type", f"Likh raha hoon: {text}", {"text": text}) if text else None
+    return Action("type", f"Typing: {text}", {"text": text}) if text else None
 
 
 def r_info(words, toks, low, apps):
     now = datetime.now()
     if _hit(toks, _n("time", "samay", "waqt", "baje")):
-        return Action("info", now.strftime("Abhi %I:%M %p"))
+        return Action("info", now.strftime("It's %-I:%M %p"))
     if _hit(toks, _n("date", "tarikh", "tareekh", "din")):
-        return Action("info", now.strftime("Aaj %A, %d %B %Y"))
+        return Action("info", now.strftime("Today is %A, %-d %B %Y"))
     return None
 
 
 def r_power(words, toks, low, apps):
     if _hit(toks, _n("shutdown", "poweroff")) or (
             _hit(toks, CLOSE) and _hit(toks, _n("computer", "pc", "system", "laptop"))):
-        return Action("power", "Computer band karun?", {"cmd": ["systemctl", "poweroff"]}, True)
+        return Action("power", "Shut down the computer?", {"cmd": ["systemctl", "poweroff"]}, True)
     if _hit(toks, _n("restart", "reboot")):
-        return Action("power", "Computer restart karun?", {"cmd": ["systemctl", "reboot"]}, True)
+        return Action("power", "Restart the computer?", {"cmd": ["systemctl", "reboot"]}, True)
     if _hit(toks, _n("suspend", "sleep")):
-        return Action("power", "Computer sula dun?", {"cmd": ["systemctl", "suspend"]}, True)
+        return Action("power", "Put the computer to sleep?", {"cmd": ["systemctl", "suspend"]}, True)
     if _hit(toks, _n("lock")):
         return Action("power", "Screen lock", {"cmd": ["loginctl", "lock-session"]})
     return None
@@ -185,9 +185,9 @@ def r_volume(words, toks, low, apps):
 def r_media(words, toks, low, apps):
     songs = _hit(toks, _n("song", "gaana", "gana", "track", "music"))
     if songs and _hit(toks, _n("agla", "agle", "next")):
-        return Action("media", "Agla gaana", {"cmd": "next"})
+        return Action("media", "Next track", {"cmd": "next"})
     if songs and _hit(toks, _n("pichla", "pichle", "previous", "prev", "peeche")):
-        return Action("media", "Pichla gaana", {"cmd": "previous"})
+        return Action("media", "Previous track", {"cmd": "previous"})
     if len(toks) <= 3:
         if _hit(toks, _n("pause", "ruko", "roko", "stop")):
             return Action("media", "Pause", {"cmd": "pause"})
@@ -202,15 +202,15 @@ def r_browser(words, toks, low, apps):
         if digit:
             return _keys(f"Tab {digit}", f"alt+{digit}")
         if _hit(toks, _n("wapas", "reopen", "restore")):
-            return _keys("Band tab wapas", "ctrl+shift+t")
+            return _keys("Reopened tab", "ctrl+shift+t")
         if _hit(toks, CLOSE):
             return _keys("Tab band", "ctrl+w")
         if _hit(toks, _n("agla", "agle", "aage", "next", "right")):
-            return _keys("Agla tab", "ctrl+Tab")
+            return _keys("Next tab", "ctrl+Tab")
         if _hit(toks, _n("pichla", "pichle", "peeche", "previous", "prev", "left", "back")):
-            return _keys("Pichla tab", "ctrl+shift+Tab")
+            return _keys("Previous tab", "ctrl+shift+Tab")
         if _hit(toks, _n("naya", "nayi", "nai", "new")) or _hit(toks, OPEN):
-            return _keys("Naya tab", "ctrl+t")
+            return _keys("New tab", "ctrl+t")
     if len(toks) > 6:
         return None
     if _hit(toks, _n("incognito", "private")):
@@ -230,9 +230,9 @@ def r_browser(words, toks, low, apps):
     if _hit(toks, _n("scroll", "neeche", "niche", "upar", "ooper")):
         up = _hit(toks, _n("up", "upar", "ooper"))
         if _hit(toks, _n("top", "shuru")):
-            return _keys("Sabse upar", "ctrl+Home")
+            return _keys("Top of page", "ctrl+Home")
         if _hit(toks, _n("bottom", "end", "akhir")):
-            return _keys("Sabse neeche", "ctrl+End")
+            return _keys("Bottom of page", "ctrl+End")
         return _keys("Scroll " + ("up" if up else "down"), "Prior" if up else "Next")
     if _hit(toks, _n("back", "wapas", "peeche")):
         return _keys("Back", "alt+Left")
@@ -272,18 +272,22 @@ UI_WORD = _n("button", "link", "option", "icon", "wala", "wale", "wali", "video"
 
 
 def _screen_action(words, toks) -> Action | None:
-    """'subscribe dabao', 'teesra connect pe click karo': click text found on screen (OCR)."""
+    """'subscribe dabao', 'teesra connect pe click karo', 'settings pe right click'."""
     nth = next((ORDINAL[t] for t in toks if t in ORDINAL), 1)
-    target = " ".join(_content(words, toks, CLICK, OPEN, PLAY, FILLER, POSTPOS, UI_WORD, ORDINAL))
+    button = 3 if "right" in toks and "click" in toks else 1
+    count = 2 if _hit(toks, _n("double", "dabal")) else 1
+    target = " ".join(_content(words, toks, CLICK, OPEN, PLAY, FILLER, POSTPOS, UI_WORD, ORDINAL,
+                               _n("right", "double", "dabal")))
     if not target:
         return None
-    return Action("screen", f"Screen pe click: {target}", {"target": target, "nth": nth})
+    return Action("screen", f"Click {target}",
+                  {"target": target, "nth": nth, "button": button, "count": count})
 
 
 def r_screen(words, toks, low, apps):
     if not _hit(toks, CLICK):
         return None
-    return _screen_action(words, toks) or Action("info", "Kya click karun? naam bolo")
+    return _screen_action(words, toks) or Action("info", "What should I click? Say its name.")
 
 
 MOVE = _n("aa", "aao", "aaja", "come", "go", "jao", "ja", "jaa", "move", "hato", "shift", "chalo",
@@ -323,6 +327,189 @@ def r_orb(words, toks, low, apps):
     return Action("orb", f"Orb: {' '.join(p for p in (vert, horiz) if p) or 'center'}", {"pos": pos})
 
 
+# ---- numbers (raw words: normalising would turn Hindi "teen" (3) into "ten") ---------------
+NUMBER_WORDS = {
+    "one": 1, "ek": 1, "two": 2, "three": 3, "teen": 3, "tin": 3, "four": 4, "char": 4,
+    "chaar": 4, "five": 5, "paanch": 5, "panch": 5, "six": 6, "chhe": 6, "che": 6, "chheh": 6,
+    "seven": 7, "saat": 7, "sat": 7, "eight": 8, "aath": 8, "ath": 8, "nine": 9, "nau": 9,
+    "ten": 10, "das": 10, "eleven": 11, "gyarah": 11, "twelve": 12, "barah": 12,
+    "thirteen": 13, "terah": 13, "fourteen": 14, "chaudah": 14, "fifteen": 15, "pandrah": 15,
+    "sixteen": 16, "solah": 16, "seventeen": 17, "satrah": 17, "eighteen": 18, "atharah": 18,
+    "nineteen": 19, "unnis": 19, "twenty": 20, "bees": 20, "bis": 20,
+}
+_KAR = {"kar", "karo", "karke", "kardo"}
+
+
+def number_in(words) -> int | None:
+    """First number spoken as digits, English or Hindi. 'do' is 2 unless it follows 'kar'."""
+    raw = [re.sub(r"[^\w]", "", w.lower()) for w in words]
+    for i, w in enumerate(raw):
+        if w.isdigit():
+            return int(w)
+        if w in NUMBER_WORDS:
+            return NUMBER_WORDS[w]
+        if w == "do" and (i == 0 or raw[i - 1] not in _KAR):
+            return 2
+    return None
+
+
+# ---- sessions, keys, windows, undo ---------------------------------------------------------
+WM_MOD = "alt"  # window-manager modifier; the app sets it from config
+SESSION_WORDS = {"dictation": _n("dictation", "dictate", "likhna", "likhte"),
+                 "grid": _n("grid", "jaal"),
+                 "numbers": _n("numbers", "number", "numbering", "labels", "label", "hints")}
+START = _n("start", "shuru", "chalu", "show", "dikhao", "dikha", "on", "mode", "open", "kholo")
+SESSION_DESC = {"dictation": "Dictation mode", "grid": "Grid", "numbers": "Numbers"}
+
+
+def r_session(words, toks, low, apps):
+    if len(toks) > 5:
+        return None
+    content = [t for t in toks if t not in FILLER]
+    for name, vocab in SESSION_WORDS.items():
+        if _hit(toks, vocab) and (_hit(toks, START) or len(content) == 1):
+            return Action("session", SESSION_DESC[name], {"name": name})
+    return None
+
+
+GALAT = _n("galat", "wrong", "oops")
+
+
+def r_undo(words, toks, low, apps):
+    if len(toks) > 5 or toks == ["undo"]:  # bare "undo" is ctrl+z (r_edit)
+        return None
+    if _hit(toks, GALAT) or (_hit(toks, _n("undo", "reverse")) and
+                             _hit(toks, _n("that", "wo", "woh", "ye", "last", "pichla"))):
+        return Action("undo", "Undo last action")
+    return None
+
+
+KEYNAMES = {
+    "control": "ctrl", "ctrl": "ctrl", "kantrol": "ctrl", "shift": "shift", "alt": "alt",
+    "super": "super", "windows": "super", "win": "super", "meta": "super",
+    "enter": "Return", "return": "Return", "escape": "Escape", "esc": "Escape", "tab": "Tab",
+    "space": "space", "spacebar": "space", "backspace": "BackSpace", "delete": "Delete",
+    "home": "Home", "end": "End", "up": "Up", "down": "Down", "left": "Left", "right": "Right",
+    "insert": "Insert", "pageup": "Prior", "pagedown": "Next",
+}
+MODIFIERS = {"ctrl", "shift", "alt", "super"}
+PRESS = _n("press", "dabao", "daba", "hit", "dbao")
+KEY_GLUE = _n("plus", "key", "keys", "button", "aur", "and", "then")
+
+
+def r_keys(words, toks, low, apps):
+    """'press control shift t', 'alt tab', 'ctrl+c dabao', 'press f5'."""
+    parts = [p.lower() for w in words for p in re.split(r"[+\-]", w.strip(".,!?")) if p]
+    joined = " ".join(parts).replace("page up", "pageup").replace("page down", "pagedown")
+    parts = joined.split()
+    pressing = any(norm_token(p) in PRESS for p in parts)
+    rest = [p for p in parts if norm_token(p) not in PRESS | FILLER | KEY_GLUE]
+    if not rest or len(rest) > 4:
+        return None
+    keys = []
+    for p in rest:
+        k = KEYNAMES.get(p) or (p.upper() if re.fullmatch(r"f([1-9]|1[0-2])", p) else None)
+        if not k and len(p) == 1 and p.isalnum():
+            k = p
+        if not k:
+            return None
+        keys.append(k)
+    mods = [k for k in keys if k in MODIFIERS]
+    main = [k for k in keys if k not in MODIFIERS]
+    if not (pressing or mods) or len(main) != 1:
+        return None
+    combo = "+".join(dict.fromkeys(mods)) + ("+" if mods else "") + main[0]
+    return _keys(f"Press {combo}", combo)
+
+
+WORKSPACE = _n("workspace", "desktop", "tag")
+SEND = _n("bhejo", "move", "send", "daalo", "dalo")
+
+
+def r_window(words, toks, low, apps):
+    """dwm-style window control: workspaces, focus next/previous, layouts."""
+    if _hit(toks, WORKSPACE):
+        n = number_in(words) or next((abs(ORDINAL[t]) for t in toks if t in ORDINAL), None)
+        if n and 1 <= n <= 9:
+            if _hit(toks, SEND):
+                return _keys(f"Window to workspace {n}", f"{WM_MOD}+shift+{n}")
+            return _keys(f"Workspace {n}", f"{WM_MOD}+{n}")
+    if not _hit(toks, _n("window", "windows", "layout")):
+        return None
+    if _hit(toks, _n("next", "agli", "agla", "agle")):
+        return _keys("Next window", f"{WM_MOD}+j")
+    if _hit(toks, _n("previous", "pichli", "pichla", "prev", "last")):
+        return _keys("Previous window", f"{WM_MOD}+k")
+    if _hit(toks, _n("maximize", "maximise", "bada", "badi", "full", "big", "monocle")):
+        return _keys("Maximize", f"{WM_MOD}+m")
+    if _hit(toks, _n("float", "floating")):
+        return _keys("Floating layout", f"{WM_MOD}+f")
+    if _hit(toks, _n("tile", "tiling", "normal")):
+        return _keys("Tiled layout", f"{WM_MOD}+t")
+    if _hit(toks, _n("main", "master", "zoom")):
+        return _keys("Main window", f"{WM_MOD}+Return")
+    return None
+
+
+GO = _n("switch", "jao", "go", "focus")
+
+
+def r_focus(words, toks, low, apps):
+    """'chrome pe jao', 'switch to youtube': bring a window forward by app name or title."""
+    if not _hit(toks, GO):
+        return None
+    obj = _content(words, toks, GO, FILLER, POSTPOS, _n("window", "app", "to"))
+    if not obj or len(obj) > 3:
+        return None
+    target = " ".join(obj)
+    hit = apps.find(target)
+    names = [target] + ([hit[0].name, os.path.basename(hit[0].exec[0])] if hit and hit[0].exec else [])
+    return Action("focus", f"Switching to {hit[0].name if hit else target}",
+                  {"names": list(dict.fromkeys(names))})
+
+
+# ---- dictation mode: whole-utterance editing commands --------------------------------------
+_EDIT_PHRASES = [
+    (("stop dictation", "dictation stop", "dictation band", "band dictation", "end dictation",
+      "dictation off", "stop dictating", "bas", "bas karo"), ("stop", None)),
+    (("new line", "nayi line", "nai line", "next line", "agli line", "enter"), ("keys", "Return")),
+    (("new paragraph", "naya paragraph", "nayi para"), ("keys", "Return Return")),
+    (("full stop", "period", "purn viram", "dot"), ("text", ".")),
+    (("comma",), ("text", ",")),
+    (("question mark",), ("text", "?")),
+    (("exclamation mark", "exclamation"), ("text", "!")),
+    (("space",), ("text", " ")),
+    (("delete last word", "last word delete", "pichla word hatao", "word hatao", "delete word"),
+     ("keys", "ctrl+BackSpace")),
+    (("undo", "delete that", "scratch that", "galat", "ye galat hai", "hatao", "undo that"),
+     ("undo", None)),
+    (("select all", "sab select"), ("keys", "ctrl+a")),
+]
+_EDIT_DROP = _n("please", "karo", "kar", "de", "plz")
+_EDITS = {" ".join(t for t in (norm_token(w) for w in phrase.split()) if t not in _EDIT_DROP): action
+          for phrases, action in _EDIT_PHRASES for phrase in phrases}
+
+
+def dictation_edit(text: str) -> tuple[str, str | None] | None:
+    """('stop'|'keys'|'text'|'undo', payload) when the whole utterance is an editing command."""
+    toks = [t for t in (norm_token(w) for w in romanize(text).split()) if t and t not in _EDIT_DROP]
+    return _EDITS.get(" ".join(toks)) if 0 < len(toks) <= 4 else None
+
+
+# ---- grid / numbers: what did the user pick? ------------------------------------------------
+def parse_pick(text: str) -> dict:
+    words = romanize(text).split()
+    toks = [norm_token(w) for w in words]
+    return {
+        "n": number_in(words),
+        "cancel": _hit(toks, _n("cancel", "band", "close", "stop", "exit", "chhodo", "rehne", "nothing")),
+        "back": _hit(toks, _n("back", "wapas", "peeche", "undo")),
+        "click": _hit(toks, CLICK | _n("open", "kholo", "this", "ye", "yahi", "here")),
+        "button": 3 if "right" in toks else 1,
+        "count": 2 if _hit(toks, _n("double", "dabal")) else 1,
+    }
+
+
 def _search_url(toks, query: str) -> tuple[str, str]:
     site = _site(toks)
     q = quote_plus(query)
@@ -344,7 +531,7 @@ def r_search(words, toks, low, apps):
     if not query:
         return None
     url, where = _search_url(toks, query)
-    return Action("url", f"{where} pe search: {query}", {"url": url})
+    return Action("url", f"Searching {where} for {query}", {"url": url})
 
 
 def r_play(words, toks, low, apps):
@@ -360,7 +547,7 @@ def r_play(words, toks, low, apps):
         if hit and hit[1] >= 85:
             return None  # "terminal chalao" = app
     url = f"https://www.youtube.com/results?search_query={quote_plus(query)}"
-    return Action("url", f"YouTube pe: {query}", {"url": url})
+    return Action("url", f"Playing {query} on YouTube", {"url": url})
 
 
 def r_close(words, toks, low, apps):
@@ -368,11 +555,11 @@ def r_close(words, toks, low, apps):
         return None
     query = " ".join(_content(words, toks, CLOSE, FILLER, POSTPOS, _n("window", "app", "program"))).strip()
     if not query:
-        return Action("closewin", "Ye window band karun?", {}, confirm=True)
+        return Action("closewin", "Close this window?", {}, confirm=True)
     hit = apps.find(query)
     name = hit[0].name if hit else query
     names = [query, name] + ([os.path.basename(hit[0].exec[0])] if hit and hit[0].exec else [])
-    return Action("killapp", f"{name} band karun?", {"names": list(dict.fromkeys(names))}, True)
+    return Action("killapp", f"Close {name}?", {"names": list(dict.fromkeys(names))}, True)
 
 
 def r_open(words, toks, low, apps):
@@ -384,19 +571,20 @@ def r_open(words, toks, low, apps):
     phrase = " ".join(obj)
     dotted = next((w for w in obj if re.fullmatch(r"[\w-]+(\.[\w-]+)+(/\S*)?", w)), None)
     if dotted:
-        return Action("url", f"Khol raha hoon {dotted}", {"url": f"https://{dotted}"})
+        return Action("url", f"Opening {dotted}", {"url": f"https://{dotted}"})
     app = apps.find(phrase)
     site = _site([norm_token(w) for w in obj])
     if app and (not site or app[1] >= 90):
-        return Action("app", f"{app[0].name} khol raha hoon", {"app": app[0]})
+        return Action("app", f"Opening {app[0].name}", {"app": app[0]})
     if site:
-        return Action("url", f"{site.capitalize()} khol raha hoon", {"url": SITES[site]})
+        return Action("url", f"Opening {site.capitalize()}", {"url": SITES[site]})
     if _hit(toks, OPEN) and len(obj) <= 4:  # not an app or site: maybe something on screen
-        return _screen_action(words, toks) or Action("miss", f"App nahi mila: {phrase}")
+        return _screen_action(words, toks) or Action("miss", f"Couldn't find {phrase}")
     return None
 
 
-RULES = (r_shell, r_type, r_info, r_power, r_volume, r_media, r_orb, r_browser, r_edit, r_screen,
+RULES = (r_shell, r_session, r_type, r_info, r_power, r_volume, r_media, r_window, r_orb, r_browser,
+         r_keys, r_undo, r_edit, r_screen, r_focus,
          r_search, r_play, r_close, r_open)
 
 

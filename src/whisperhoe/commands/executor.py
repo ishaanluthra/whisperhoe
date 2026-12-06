@@ -26,12 +26,17 @@ def run(a: Action) -> str:
     elif k == "app":
         AppIndex.launch(args["app"])
     elif k == "keys":
+        repeat = ["--repeat", str(args["repeat"]), "--delay", "4"] if args.get("repeat") else []
         for _ in range(args.get("n", 1)):
-            _run("xdotool", "key", "--clearmodifiers", "--delay", "30", *args["keys"])
+            _run("xdotool", "key", "--clearmodifiers", *repeat, *args["keys"], timeout=30)
     elif k == "screen":
         from .. import screen  # loads the OCR engine on first use
 
-        return screen.click_text(args["target"], args["nth"])
+        return screen.click_text(args["target"], args["nth"], args.get("button", 1),
+                                 args.get("count", 1))
+    elif k == "focus":
+        title = windows.focus_matching(args["names"])
+        return f"Switched to {title or args['names'][0]}" if title is not None else "Couldn't find that window"
     elif k == "type":
         _run("xdotool", "type", "--clearmodifiers", "--delay", "0", "--", args["text"], timeout=15)
     elif k == "volume":
@@ -43,10 +48,10 @@ def run(a: Action) -> str:
             key = {"next": "XF86AudioNext", "previous": "XF86AudioPrev"}.get(args["cmd"], "XF86AudioPlay")
             _run("xdotool", "key", key)
     elif k == "closewin":
-        return a.desc.replace("karun?", "kar di") if windows.close_active() else "Koi window nahi mili"
+        return "Closed the window" if windows.close_active() else "Couldn't find a window"
     elif k == "killapp":
         n = windows.close_matching(args["names"])
-        return a.desc.replace("karun?", "kar diya") if n else "Koi window nahi mili"
+        return a.desc.replace("Close ", "Closed ").rstrip("?") if n else "Couldn't find that window"
     elif k == "power":
         _spawn(*args["cmd"])
     elif k == "shell":

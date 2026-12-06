@@ -23,6 +23,14 @@ class Config:
     voice: bool = True
     voice_name: str = "en_GB-alan-medium"
     tap_ms: int = 250  # release before this = toggle mode
+    # hands-free: say the wake word, then your command. Hotkeys keep working.
+    wake: bool = True
+    wake_word: str = "hey_jarvis"
+    wake_threshold: float = 0.5
+    command_silence_s: float = 0.8  # pause that ends a spoken command
+    dictation_silence_s: float = 0.7  # pause that ends one dictated sentence
+    session_timeout_s: float = 20.0  # grid / numbers close after this long without a word
+    wm_mod: str = "alt"  # window manager modifier (dwm default MODKEY = Mod1/Alt)
     # audio
     input_device: int | str | None = None
     preroll_s: float = 0.3  # audio kept from before the key press

@@ -23,11 +23,12 @@ WINDOW_S = 20
 HISTORY_KEEP = 1000
 VOCAB_MIN = 2  # a word must be seen this often to become a hotword
 HOTWORDS_MAX = 20
-FAILED = ("nahi mila", "nahi mili")
+FAILED = ("couldn't find",)
 
 
 def failed(message: str) -> bool:
-    return any(f in message for f in FAILED)
+    low = message.lower()
+    return any(f in low for f in FAILED)
 
 
 class Learner:

@@ -61,6 +61,27 @@ def close_matching(candidates: list[str]) -> int:
         d.close()
 
 
+def focus_matching(candidates: list[str]) -> str | None:
+    """Raise and focus the first window matching a name. Returns its title, or None."""
+    d = display.Display()
+    try:
+        for w in _windows(d):
+            names, _ = _info(d, w)
+            if any(similarity(c, n) >= MATCH or (len(c) >= 4 and c.lower() in n.lower())
+                   for c in candidates if c for n in names if n):
+                root = d.screen().root
+                msg = event.ClientMessage(window=w, client_type=d.intern_atom("_NET_ACTIVE_WINDOW"),
+                                          data=(32, [2, X.CurrentTime, 0, 0, 0]))
+                root.send_event(msg, event_mask=X.SubstructureRedirectMask | X.SubstructureNotifyMask)
+                w.configure(stack_mode=X.Above)
+                w.set_input_focus(X.RevertToParent, X.CurrentTime)
+                d.flush()
+                return names[-1] if names else ""
+        return None
+    finally:
+        d.close()
+
+
 def close_active() -> bool:
     d = display.Display()
     try:

@@ -23,6 +23,10 @@
 - Spoken replies via local piper TTS with barge-in and cache (synthesis verified; playback runs on start)
 - Public GitHub repo
 
+- Hands-free: "Hey Jarvis" wake word + end-pointing (offline end-to-end verified with synthesized speech)
+- Dictation mode with voice editing, grid and numbered hints, key combos, workspaces/windows, focus by name, undo (unit-tested; grid rendered live)
+- All spoken and displayed text is English
+
 ## Not verified yet
 - Accuracy on your real Hinglish voice (only robotic espeak audio tested)
 - Command mode end to end by voice (parser tested as text only)

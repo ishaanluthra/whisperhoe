@@ -1,16 +1,16 @@
 """Personality without AI: short spoken replies, a greeting, and short-term context.
 
-You talk to it in Hinglish; it answers in brief English lines (they suit the TTS voice).
+You talk to it in Hinglish; everything it says or shows is English.
 Context lets follow-ups work: "phir se" repeats the last command, "isko band karo" closes the
 app opened last.
 """
 
 import random
-import re
 from datetime import datetime
 
 from .commands.parser import Action, _hit, _n
 from .commands.text import norm_token, romanize
+from .learn import failed
 
 REPEAT = _n("phir", "fir", "dobara", "again", "repeat", "wapas")
 SE = _n("se", "baar", "karo", "kar", "do")
@@ -34,8 +34,6 @@ _HUH = ["Sorry, I didn't catch that.", "Say that again?", "Hmm, I'm not sure wha
 _LABELS = {"app": "Opening", "url": "Browser", "keys": "Done", "volume": "Volume", "media": "Music",
            "screen": "Click", "type": "Typed", "orb": "Moving", "info": "", "done": "Done",
            "killapp": "Closed", "closewin": "Closed"}
-_CONFIRM = {"killapp": "Close {name}?", "closewin": "Close this window?",
-            "shell": "Run that command?", "power": "Are you sure?"}
 
 
 def greeting() -> str:
@@ -67,7 +65,7 @@ class Persona:
             return self.last
         if _hit(toks, CLOSE) and _hit(toks, PRONOUN) and self.last_app:
             app = self.last_app.args["app"]
-            return Action("killapp", f"{app.name} band karun?",
+            return Action("killapp", f"Close {app.name}?",
                           {"names": [app.name, app.exec[0].rsplit("/", 1)[-1]]}, confirm=True)
         return None
 
@@ -77,19 +75,15 @@ class Persona:
         if action.kind == "app":
             self.last_app = action
         label = _LABELS.get(action.kind, "Done")
-        if "nahi" in msg:  # parser/executor failure messages are Hinglish
-            return label, msg, "I couldn't find that."
-        if action.kind == "info":
-            spoken = msg.replace("Abhi ", "It's ").replace("Aaj ", "Today is ")
-            return label, msg, spoken
+        if failed(msg) or action.kind == "info":
+            return label, msg, msg
         kind = action.kind if action.kind in _REPLIES else "done"
         name = action.args["app"].name if action.kind == "app" else ""
         reply = self._pick(_REPLIES[kind], name=name, msg=msg.rstrip("."))
         return label, reply, reply
 
     def confirm_line(self, action: Action) -> str:
-        name = re.sub(r"\s*band karun\?$", "", action.desc)
-        return _CONFIRM.get(action.kind, "Are you sure?").format(name=name)
+        return action.desc  # descriptions of risky actions are already English questions
 
     def huh(self) -> str:
         return self._pick(_HUH)

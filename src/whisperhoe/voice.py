@@ -16,6 +16,24 @@ BLOCK = 1024  # ~46 ms at 22 kHz: stop() latency and level update rate
 CACHE_MAX = 64
 
 
+_CHIME: np.ndarray | None = None
+
+
+def chime():
+    """Soft two-note 'I'm listening' cue (non-blocking)."""
+    global _CHIME
+    if _CHIME is None:
+        rate, parts = 24000, []
+        for freq in (880, 1320):
+            t = np.arange(int(rate * 0.06)) / rate
+            parts.append(np.sin(2 * np.pi * freq * t) * np.hanning(len(t)) * 0.18)
+        _CHIME = np.concatenate(parts).astype(np.float32)
+    try:
+        sd.play(_CHIME, 24000)
+    except Exception:  # noqa: BLE001
+        pass
+
+
 class Voice:
     def __init__(self, name: str, on_level, on_speaking):
         from piper import PiperVoice

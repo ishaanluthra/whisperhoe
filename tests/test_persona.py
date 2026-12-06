@@ -8,7 +8,7 @@ from whisperhoe.persona import Persona
 class PersonaTest(unittest.TestCase):
     def setUp(self):
         self.p = Persona()
-        self.chrome = Action("app", "Google Chrome khol raha hoon",
+        self.chrome = Action("app", "Opening Google Chrome",
                              {"app": App("Google Chrome", ["/usr/bin/google-chrome-stable"])})
 
     def test_repeat_last(self):
@@ -27,10 +27,10 @@ class PersonaTest(unittest.TestCase):
 
     def test_failures_and_confirm_spoken_in_english(self):
         a = Action("screen", "x", {"target": "foo"})
-        self.assertEqual(self.p.ran(a, "Screen pe 'foo' nahi mila")[2], "I couldn't find that.")
-        kill = Action("killapp", "Google Chrome band karun?", {}, True)
+        self.assertEqual(self.p.ran(a, "Couldn't find foo on screen")[2], "Couldn't find foo on screen")
+        kill = Action("killapp", "Close Google Chrome?", {}, True)
         self.assertEqual(self.p.confirm_line(kill), "Close Google Chrome?")
-        self.assertEqual(self.p.ran(Action("info", "Abhi 03:05 PM"), "Abhi 03:05 PM")[2], "It's 03:05 PM")
+        self.assertEqual(self.p.ran(Action("info", "It's 3:05 PM"), "It's 3:05 PM")[2], "It's 3:05 PM")
 
     def test_risky_not_repeated(self):
         self.p.ran(Action("shell", "Command: ls", {"cmd": "ls"}, True), "exit 0")

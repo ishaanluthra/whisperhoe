@@ -1,7 +1,7 @@
 import unittest
 
 from whisperhoe.commands.apps import App, AppIndex
-from whisperhoe.commands.parser import answer, parse
+from whisperhoe.commands.parser import answer, dictation_edit, number_in, parse, parse_pick
 
 APPS = AppIndex([
     App("Google Chrome", ["chrome"], ["Google Chrome", "google-chrome", "Web Browser"]),
@@ -43,14 +43,14 @@ CASES = [
     ("likho hi bhai kaise ho", "type", "hi bhai kaise ho"),
     ("copy karo", "keys", "ctrl+c"),
     ("sab select karo", "keys", "ctrl+a"),
-    ("time kya hai", "info", "Abhi"),
+    ("time kya hai", "info", "It's"),
     ("computer band karo", "power", "poweroff"),
     ("subscribe dabao", "screen", "subscribe"),
     ("subscribe button pe click karo", "screen", "subscribe"),
     ("teesra connect pe click karo", "screen", "'nth': 3"),
     ("click show more", "screen", "show more"),
     ("share kholo", "screen", "share"),
-    ("click karo", "info", "Kya click"),
+    ("click karo", "info", "What should I click"),
     ("center me aao", "orb", "(0.5, 0.5)"),
     ("come to the center", "orb", "(0.5, 0.5)"),
     ("neeche left corner me jao", "orb", "(0, 1)"),
@@ -61,6 +61,34 @@ CASES = [
     ("neeche scroll karo", "keys", "Next"),
     ("upar scroll karo", "keys", "Prior"),
     ("peeche jao", "keys", "alt+Left"),
+    ("start dictation", "session", "dictation"),
+    ("dictation mode", "session", "dictation"),
+    ("likhna shuru karo", "session", "dictation"),
+    ("show grid", "session", "grid"),
+    ("grid", "session", "grid"),
+    ("show numbers", "session", "numbers"),
+    ("number dikhao", "session", "numbers"),
+    ("tab number 3", "keys", "alt+3"),
+    ("press control shift t", "keys", "ctrl+shift+t"),
+    ("Ctrl+C dabao", "keys", "ctrl+c"),
+    ("alt tab", "keys", "alt+Tab"),
+    ("press f5", "keys", "F5"),
+    ("press page down", "keys", "Next"),
+    ("enter dabao", "keys", "Return"),
+    ("subscribe dabao", "screen", "subscribe"),
+    ("workspace 3", "keys", "alt+3"),
+    ("teesra workspace", "keys", "alt+3"),
+    ("is window ko workspace 2 pe bhejo", "keys", "alt+shift+2"),
+    ("next window", "keys", "alt+j"),
+    ("window maximize karo", "keys", "alt+m"),
+    ("window band karo", "closewin", ""),
+    ("chrome pe jao", "focus", "Google Chrome"),
+    ("switch to youtube", "focus", "youtube"),
+    ("galat", "undo", ""),
+    ("undo that", "undo", ""),
+    ("undo", "keys", "ctrl+z"),
+    ("settings pe right click karo", "screen", "'button': 3"),
+    ("double click on photos", "screen", "'count': 2"),
 ]
 
 
@@ -78,6 +106,27 @@ class ParserTest(unittest.TestCase):
             self.assertTrue(parse(text, APPS).confirm, text)
         for text in ("chrome kholo", "volume badhao", "naya tab"):
             self.assertFalse(parse(text, APPS).confirm, text)
+
+    def test_dictation_edits(self):
+        self.assertEqual(dictation_edit("Stop dictation."), ("stop", None))
+        self.assertEqual(dictation_edit("new line"), ("keys", "Return"))
+        self.assertEqual(dictation_edit("Full stop."), ("text", "."))
+        self.assertEqual(dictation_edit("pichla word hatao"), ("keys", "ctrl+BackSpace"))
+        self.assertEqual(dictation_edit("galat"), ("undo", None))
+        self.assertIsNone(dictation_edit("kal meeting hai bhai"))
+        self.assertIsNone(dictation_edit("we need a new line of products"))
+
+    def test_numbers_and_picks(self):
+        self.assertEqual(number_in("teen".split()), 3)
+        self.assertEqual(number_in("ten".split()), 10)
+        self.assertEqual(number_in("click 7.".split()), 7)
+        self.assertEqual(number_in("do".split()), 2)
+        self.assertIsNone(number_in("click kar do".split()))
+        self.assertEqual(parse_pick("paanch"), {**parse_pick("paanch"), "n": 5, "click": False})
+        self.assertTrue(parse_pick("click").get("click"))
+        self.assertEqual(parse_pick("right click")["button"], 3)
+        self.assertTrue(parse_pick("cancel")["cancel"])
+        self.assertTrue(parse_pick("wapas")["back"])
 
     def test_answer(self):
         for t in ("haan", "haan kar do", "yes", "ha chalao"):

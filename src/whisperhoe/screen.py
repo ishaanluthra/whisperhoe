@@ -119,18 +119,50 @@ def _overlay_rect() -> tuple[int, int, int, int] | None:
     return (g["X"], g["Y"], g["WIDTH"], g["HEIGHT"]) if g else None
 
 
-def click_text(target: str, nth: int = 1) -> str:
+def _active_shot() -> tuple[np.ndarray, int, int]:
+    """Screenshot of the active window with our orb blanked out, plus its screen offset."""
     g = _geometry()
     x, y, w, h = g["X"], g["Y"], g["WIDTH"], g["HEIGHT"]
     img = _grab(x, y, w, h)
     ov = _overlay_rect()
-    if ov:  # blank the orb out of the picture
+    if ov:
         ox, oy, ow, oh = ov
         img[max(0, oy - y):max(0, oy - y + oh), max(0, ox - x):max(0, ox - x + ow)] = 0
+    return img, x, y
+
+
+def click_at(x: int, y: int, button: int = 1, count: int = 1):
+    subprocess.run(["xdotool", "mousemove", str(x), str(y), "click", "--repeat", str(count),
+                    "--delay", "90", str(button)], capture_output=True, timeout=3)
+
+
+def screen_size() -> tuple[int, int]:
+    w, h = subprocess.run(["xdotool", "getdisplaygeometry"], capture_output=True, text=True,
+                          timeout=3).stdout.split()
+    return int(w), int(h)
+
+
+def click_text(target: str, nth: int = 1, button: int = 1, count: int = 1) -> str:
+    img, x, y = _active_shot()
     hit = find_in(img, target, nth)
     if not hit:
-        return f"Screen pe '{target}' nahi mila"
+        return f"Couldn't find {target} on screen"
     px, py, text = hit
-    subprocess.run(["xdotool", "mousemove", str(x + px), str(y + py), "click", "1"],
-                   capture_output=True, timeout=3)
+    click_at(x + px, y + py, button, count)
     return f"Click: {text}"
+
+
+def targets(limit: int = 60) -> list[tuple[int, int, str]]:
+    """Every readable thing in the active window, in reading order: (screen x, screen y, text)."""
+    img, x, y = _active_shot()
+    res = _get_engine()(img)
+    if not res.txts:
+        return []
+    found = []
+    for text, box in zip(res.txts, res.boxes):
+        if len(text.strip()) < 2:
+            continue
+        cx, cy = np.asarray(box).mean(axis=0)
+        found.append((x + int(cx), y + int(cy), text))
+    found.sort(key=lambda t: (t[1] // 24, t[0]))
+    return found[:limit]

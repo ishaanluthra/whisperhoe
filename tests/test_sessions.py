@@ -1,0 +1,86 @@
+import asyncio
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from whisperhoe import app as app_mod
+from whisperhoe import screen
+from whisperhoe.app import App
+from whisperhoe.commands.apps import App as DesktopApp
+from whisperhoe.commands.apps import AppIndex
+from whisperhoe.commands.parser import Action
+from whisperhoe.config import Config
+from whisperhoe.learn import Learner
+from whisperhoe.persona import Persona
+
+
+class SessionTest(unittest.TestCase):
+    def setUp(self):
+        self.typed, self.ran, self.clicks = [], [], []
+        cfg = Config()
+        cfg.voice = cfg.wake = False
+        self.app = App(cfg)
+        self.app.learn = Learner(Path(tempfile.mkdtemp()))
+        self.app.persona = Persona()
+        self.app.apps = AppIndex([DesktopApp("Google Chrome", ["/usr/bin/chrome"], ["Google Chrome"])])
+        patches = [
+            mock.patch.object(app_mod, "type_text", lambda text, paste=True: self.typed.append(text)),
+            mock.patch.object(app_mod.commands, "run", lambda a: self.ran.append(a) or a.desc),
+            mock.patch.object(screen, "click_at", lambda x, y, b=1, c=1: self.clicks.append((x, y, b, c))),
+            mock.patch.object(screen, "screen_size", lambda: (900, 900)),
+            mock.patch.object(screen, "targets", lambda: [(10, 10, "File"), (50, 10, "Edit")]),
+        ]
+        for p in patches:
+            p.start()
+            self.addCleanup(p.stop)
+
+    def go(self, coro):
+        async def wrapper():
+            self.app.loop = asyncio.get_running_loop()
+            return await coro
+        return asyncio.run(wrapper())
+
+    def test_dictation_flow(self):
+        a = self.app
+        self.go(a._start_session("dictation"))
+        for said in ("hello world", "how are you", "new line", "next", "galat", "Stop dictation."):
+            self.go(a._dictate_more(said))
+        self.assertEqual(self.typed, ["hello world", " how are you", "next"])
+        keys = [x.args for x in self.ran]
+        self.assertEqual(keys[0], {"keys": ["Return"]})
+        self.assertEqual(keys[1], {"keys": ["BackSpace"], "repeat": 4})  # "galat" removed "next"
+        self.assertIsNone(a.session)
+
+    def test_grid_zoom_and_click(self):
+        a = self.app
+        self.go(a._start_session("grid"))
+        self.go(a._pick("paanch"))  # centre cell
+        self.assertEqual(a.grid_stack[-1], (300, 300, 300, 300))
+        self.go(a._pick("click"))
+        self.assertEqual(self.clicks, [(450, 450, 1, 1)])
+        self.assertIsNone(a.session)
+
+    def test_numbers_click(self):
+        a = self.app
+        self.go(a._start_session("numbers"))
+        self.go(a._pick("2"))
+        self.assertEqual(self.clicks, [(50, 10, 1, 1)])
+        self.assertIsNone(a.session)
+
+    def test_undo_inverts_last_action(self):
+        a = self.app
+        a.persona.last = Action("url", "x", {"url": "https://youtube.com"})
+        self.assertEqual(a._undo_action().args, {"keys": ["ctrl+w"]})
+        a.persona.last = Action("volume", "x", {"args": ["set-sink-volume", "@DEFAULT_SINK@", "+10%"]})
+        self.assertEqual(a._undo_action().args["args"][-1], "-10%")
+        a.persona.last = Action("type", "x", {"text": "hello"})
+        self.assertEqual(a._undo_action().args, {"keys": ["BackSpace"], "repeat": 5})
+        chrome = a.apps.apps[0]
+        a.persona.last = Action("app", "x", {"app": chrome})
+        undo = a._undo_action()
+        self.assertEqual((undo.kind, undo.confirm), ("killapp", True))
+
+
+if __name__ == "__main__":
+    unittest.main()

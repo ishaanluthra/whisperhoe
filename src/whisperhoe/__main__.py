@@ -87,12 +87,14 @@ def _run_overlay(cfg):
     from PySide6.QtCore import QTimer
     from PySide6.QtWidgets import QApplication
 
+    from .hints import HintLayer
     from .overlay import Bridge, Overlay
 
     qapp = QApplication(sys.argv)
     qapp.setQuitOnLastWindowClosed(False)
     bridge = Bridge()
     overlay = Overlay(bridge)  # noqa: F841 - keep a reference
+    hints = HintLayer(bridge)  # noqa: F841
     app = App(cfg, bridge)
 
     def backend():

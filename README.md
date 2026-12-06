@@ -2,21 +2,26 @@
 
 Local voice dictation and voice commands for Linux, in Hinglish (Hindi + English), with a glowing orb overlay that listens, thinks and talks back. Everything runs on your machine: no cloud, no account, no AI API.
 
-- **Dictate anywhere**: hold Caps Lock, speak, release. Your words are pasted into whatever window has focus.
-- **Do things by voice**: hold Right Alt and say what you want.
+- **Hands-free**: say **"Hey Jarvis"**, then your command. No keys needed (hotkeys still work: hold Caps Lock to dictate, Right Alt for a command).
+- **Dictation mode**: "start dictation" types everything you say until "stop dictation". "new line", "full stop", "delete last word" and "galat" (undo) edit as you go.
+- **Click anything**: "show grid" puts a numbered 3x3 grid on screen (say numbers to zoom, then "click"); "show numbers" labels every readable button and link ("7").
+- **Keyboard and windows**: "press control shift t", "alt tab", "workspace 3", "next window", "window maximize karo", "chrome pe jao".
+- **Undo**: "galat" / "undo that" reverses the last action where possible (closes the tab or app it opened, deletes text it typed, puts the volume back).
+- **Do things by voice**:
   - `chrome kholo`, `youtube pe lofi lagao`, `python tutorial search karo`
   - `naya tab`, `neeche scroll karo`, `volume badhao`, `agla gaana`
   - `subscribe dabao`, `teesra connect pe click karo` (reads the screen and clicks the text you name)
   - `chrome band karo`, `run ls -la`, `computer band karo` (risky actions ask first; answer `haan` / `nahi`)
   - `center me aao`, `bottom left corner jao` (moves the orb)
   - `phir se` repeats the last command; `isko band karo` closes the app it just opened
-- **Talks back** with a local neural voice, and stops the moment you start speaking.
+- **Talks back in English** with a local neural voice (you can speak Hinglish), and stops the moment you start speaking.
 - **Learns from you**: if a phrase fails and you rephrase it, the original phrase works next time. Names you use often are recognised better.
 
 ## How it works
 
 | Part | Tech |
 |---|---|
+| Wake word | [openWakeWord](https://github.com/dscripka/openWakeWord) `hey_jarvis` (ONNX, ~3% of one core) |
 | Speech to text | [faster-whisper](https://github.com/SYSTRAN/faster-whisper) `large-v3-turbo` (GPU, CPU fallback), long speech split at pauses |
 | Commands | Rule-based Hinglish parser with fuzzy and phonetic matching (no LLM) |
 | Screen clicks | [RapidOCR](https://github.com/RapidAI/RapidOCR) on the active window, loaded on demand |
@@ -53,7 +58,7 @@ uv run whisperhoe learned    # what it has learned
 uv run whisperhoe forget all # forget it
 ```
 
-Hold a hotkey to talk, or tap it once to start and again to stop.
+Say "Hey Jarvis" and speak; a short pause ends the command. Or hold a hotkey to talk, or tap it once to start and again to stop.
 
 ## Configure
 
@@ -62,6 +67,9 @@ Create `~/.config/whisperhoe/config.toml`; any field of `Config` in [`src/whispe
 ```toml
 hotkey_dictate = "Caps_Lock"
 hotkey_command = "Alt_R"
+wake = true
+wake_word = "hey_jarvis"
+wm_mod = "alt"             # your window manager modifier (dwm default)
 model = "large-v3-turbo"   # "small" for low VRAM
 voice = true
 voice_name = "en_GB-alan-medium"
@@ -69,12 +77,12 @@ voice_name = "en_GB-alan-medium"
 
 ## Privacy
 
-Audio never leaves your computer. The learning files in `~/.local/share/whisperhoe/` hold command history (never dictated text), learned phrases and frequent names. They are plain JSON, readable only by you.
+The mic is always open for the wake word, but audio never leaves your computer. The learning files in `~/.local/share/whisperhoe/` hold command history (never dictated text), learned phrases and frequent names. They are plain JSON, readable only by you.
 
 ## Tests
 
 ```bash
-uv run python -m unittest tests.test_parser tests.test_learn tests.test_persona
+uv run python -m unittest tests.test_parser tests.test_learn tests.test_persona tests.test_listen tests.test_sessions
 ```
 
 ## License
