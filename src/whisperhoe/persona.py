@@ -30,7 +30,7 @@ _REPLIES = {
     "closewin": ["Closed.", "Done."],
     "done": ["Done.", "All set.", "Got it."],
 }
-SAY_AS_IS = {"info", "ask", "read", "timer", "timer_cancel", "timer_status", "routine", "plan"}
+SAY_AS_IS = {"info", "ask", "read", "timer", "timer_cancel", "timer_status", "routine", "plan", "view"}
 _HUH = ["Sorry, I didn't catch that.", "Say that again?", "Hmm, I'm not sure what you mean."]
 _LABELS = {"app": "Opening", "url": "Browser", "keys": "Done", "volume": "Volume", "media": "Music",
            "screen": "Click", "type": "Typed", "orb": "Moving", "info": "", "done": "Done",

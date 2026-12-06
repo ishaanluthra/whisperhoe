@@ -9,6 +9,7 @@ hover x to quit. The backend talks to it through Bridge signals (thread-safe).
 import json
 import math
 import time
+from collections import deque
 from pathlib import Path
 
 from PySide6.QtCore import QObject, QPointF, QRect, QRectF, Qt, QTimer, Signal
@@ -52,6 +53,8 @@ class Bridge(QObject):
     grid_changed = Signal(int, int, int, int)
     hints_changed = Signal(list)
     flash_changed = Signal(int, int, int, int)
+    log_added = Signal(str, str)
+    view_changed = Signal(str, bool)
 
     def state(self, s): self.state_changed.emit(s)
     def level(self, v): self.level_changed.emit(float(v))
@@ -60,6 +63,8 @@ class Bridge(QObject):
     def grid(self, x, y, w, h): self.grid_changed.emit(int(x), int(y), int(w), int(h))
     def hints(self, items): self.hints_changed.emit(list(items))
     def flash(self, x, y, w, h): self.flash_changed.emit(int(x), int(y), int(w), int(h))
+    def log(self, kind, text): self.log_added.emit(kind, text)
+    def view(self, name, on): self.view_changed.emit(name, bool(on))
 
 
 def compositor_running() -> bool:
@@ -154,12 +159,25 @@ class Overlay(QWidget):
         self._f_text = QFont("Sans")
         self._f_text.setPixelSize(14)
         self._fm_text = QFontMetrics(self._f_text)
+        self.full = False
+        self.feed: deque = deque(maxlen=60)  # (time, kind, text) for the fullscreen view
+        self._f_big = QFont("Sans")
+        self._f_big.setPixelSize(22)
+        self._f_big_label = QFont("JetBrainsMono Nerd Font")
+        self._f_big_label.setPixelSize(13)
+        self._f_big_label.setBold(True)
+        self._f_big_label.setLetterSpacing(QFont.AbsoluteSpacing, 2.4)
+        self._f_feed = QFont("Sans")
+        self._f_feed.setPixelSize(16)
+        self._fm_feed = QFontMetrics(self._f_feed)
 
         self._place()
         bridge.state_changed.connect(self.on_state)
         bridge.level_changed.connect(self.on_level)
         bridge.note_changed.connect(self.on_note)
         bridge.move_requested.connect(self.on_move)
+        bridge.view_changed.connect(self.on_view)
+        bridge.log_added.connect(self.on_log)
 
         self.clock = time.monotonic()
         self.timer = QTimer(self)
@@ -225,6 +243,78 @@ class Overlay(QWidget):
         self.pill_until = time.monotonic() + seconds if seconds else 0.0
         self._typed = 0.0
 
+    # ---- fullscreen "Jarvis" view ---------------------------------------------------------------
+    def on_view(self, name: str, on: bool):
+        if name != "fullscreen" or on == self.full:
+            return
+        self.full = on
+        if on:
+            self.setGeometry(QApplication.primaryScreen().geometry())
+            self.clearMask()
+        else:
+            self.resize(W, H)
+            self._mask_key = None
+            self._place()
+            self._apply_mask()
+        self.update()
+
+    def on_log(self, kind: str, text: str):
+        self.feed.appendleft((time.time(), kind, " ".join(text.split())))
+        if self.full:
+            self.update(self._feed_rect())
+
+    def _feed_rect(self) -> QRect:
+        return QRect(int(self.width() * 0.56), 0, int(self.width() * 0.44), self.height())
+
+    def _paint_full(self, p: QPainter, ev):
+        w, h = self.width(), self.height()
+        p.fillRect(ev.rect(), QColor(5, 6, 10))
+        cx, cy, k = int(w * 0.28), int(h * 0.46), min(w, h) * 0.30 / D  # big lens on the left
+        p.save()
+        p.translate(cx, cy)
+        p.scale(k, k)
+        self._lens_paint(p)
+        p.restore()
+        p.setFont(self._f_big_label)
+        p.setPen(self._accent(0.9))
+        p.drawText(QRect(cx - 400, int(cy + D * k + 30), 800, 30), Qt.AlignCenter,
+                   (self.pill[0] or self.state).upper())
+        p.setFont(self._f_big)
+        p.setPen(QColor(236, 239, 245))
+        p.drawText(QRect(cx - 420, int(cy + D * k + 64), 840, 90), Qt.AlignHCenter | Qt.TextWordWrap,
+                   self.pill[1][:int(self._typed)] if self.pill_a > 0.02 else "")
+        x0, col = int(w * 0.58), int(w * 0.36)  # header + activity feed on the right
+        p.setFont(self._f_big_label)
+        p.setPen(QColor(140, 150, 175))
+        p.drawText(QRect(x0, 40, col, 24), Qt.AlignLeft | Qt.AlignVCenter, "YOYO  \u00b7  ACTIVITY")
+        p.drawText(QRect(x0, 40, col, 24), Qt.AlignRight | Qt.AlignVCenter, time.strftime("%-I:%M %p"))
+        from .panel import KIND_STYLE
+
+        y = 84
+        for t, kind, text in self.feed:
+            tr = self._fm_feed.boundingRect(QRect(0, 0, col - 24, 2000), Qt.TextWordWrap, text)
+            rh = min(tr.height(), 8 * self._fm_feed.lineSpacing()) + 30
+            if y + rh > h - 40:
+                break
+            color, label = KIND_STYLE.get(kind, KIND_STYLE["info"])
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor(*color))
+            p.drawEllipse(x0, y + 6, 8, 8)
+            p.setFont(self._f_label)
+            p.setPen(QColor(*color, 220))
+            p.drawText(QRect(x0 + 18, y, 200, 20), Qt.AlignLeft | Qt.AlignVCenter, label)
+            p.setPen(QColor(120, 128, 145))
+            p.drawText(QRect(x0, y, col, 20), Qt.AlignRight | Qt.AlignVCenter,
+                       time.strftime("%-I:%M", time.localtime(t)))
+            p.setFont(self._f_feed)
+            p.setPen(QColor(232, 236, 244))
+            p.drawText(QRect(x0 + 18, y + 22, col - 24, rh - 26), Qt.TextWordWrap, text)
+            y += rh
+        p.setFont(self._f_label)
+        p.setPen(QColor(110, 118, 135))
+        p.drawText(QRect(0, h - 34, w, 20), Qt.AlignCenter,
+                   "say \u201cexit fullscreen\u201d  \u00b7  right-click for menu")
+
     def on_move(self, fx: float, fy: float):
         self.anchor = (fx, fy)
         self._save_pos()
@@ -263,6 +353,17 @@ class Overlay(QWidget):
         if typing:
             self._typed += dt * 70  # characters per second
 
+        if self.full:  # fullscreen: repaint the lens and caption area at ~30 fps
+            w, h = self.width(), self.height()
+            side = int(min(w, h) * 0.30 * 1.15)
+            cx, cy = int(w * 0.28), int(h * 0.46)
+            self.update(QRect(cx - side, cy - side, 2 * side, 2 * side + 180))
+            if int(now) != int(now - dt):  # header clock
+                self.update(QRect(int(w * 0.56), 0, int(w * 0.44), 80))
+            if self._interval != 33:
+                self._interval = 33
+                self.timer.setInterval(33)
+            return
         if self.anchor:  # glide toward the spoken position
             self.ax = _ease(self.ax, self.anchor[0], dt, 0.2)
             self.ay = _ease(self.ay, self.anchor[1], dt, 0.2)
@@ -307,6 +408,9 @@ class Overlay(QWidget):
         p = QPainter(self)
         p.setRenderHints(QPainter.Antialiasing | QPainter.TextAntialiasing |
                          QPainter.SmoothPixmapTransform)
+        if self.full:
+            self._paint_full(p, ev)
+            return
         if self.composited:
             p.setCompositionMode(QPainter.CompositionMode_Source)
             p.fillRect(ev.rect(), Qt.transparent)
@@ -465,7 +569,7 @@ class Overlay(QWidget):
         if e.button() == Qt.LeftButton:
             if self._moved:
                 self._save_pos()
-            elif self._over_close(e.position()):
+            elif not self.full and self._over_close(e.position()):
                 self.bridge.quit_requested.emit()
             self._drag = None
 
@@ -475,5 +579,7 @@ class Overlay(QWidget):
         title.setEnabled(False)
         menu.addAction(title)
         menu.addSeparator()
+        menu.addAction("Exit fullscreen" if self.full else "Fullscreen",
+                       lambda: self.bridge.view("fullscreen", not self.full))
         menu.addAction("Quit", self.bridge.quit_requested.emit)
         menu.exec(e.globalPos())

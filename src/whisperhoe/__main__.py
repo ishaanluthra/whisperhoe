@@ -98,6 +98,9 @@ def _run_overlay(cfg):
     bridge = Bridge()
     overlay = Overlay(bridge)  # noqa: F841 - keep a reference
     hints = HintLayer(bridge)  # noqa: F841
+    from .panel import ActivityPanel
+
+    panel = ActivityPanel(bridge, cfg.activity_panel)  # noqa: F841
     app = App(cfg, bridge)
 
     def backend():

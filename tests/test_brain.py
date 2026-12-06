@@ -103,6 +103,18 @@ class BrainFlowTest(unittest.TestCase):
         self.assertEqual(self.ran, [])
         self.assertIsNone(self.app.pending)
 
+    def test_show_and_fullscreen_steps_aside(self):
+        logged, views = [], []
+        self.app.ui = mock.Mock(log=lambda k, t: logged.append((k, t)), view=lambda n, on: views.append((n, on)))
+        self.app.fullscreen = True
+        self.app.brain.plan = lambda text, ctx: [{"action": "say", "value": "Here it is."},
+                                                 {"action": "show", "value": "1. one 2. two"},
+                                                 {"action": "type", "value": "hi"}]
+        self.go(self.app._command("is page ka summary dikha do aur hi likh do please"))
+        self.assertIn(("answer", "1. one 2. two"), logged)
+        self.assertEqual(views, [("fullscreen", False)])  # typing needs the real app in front
+        self.assertEqual(self.typed, ["hi"])
+
     def test_click_step_uses_screen(self):
         self.app.brain.plan = lambda text, ctx: [{"action": "click", "value": "Show more"}]
         clicked = []

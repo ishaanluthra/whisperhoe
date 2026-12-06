@@ -15,12 +15,14 @@ import urllib.request
 from pathlib import Path
 
 KEY_FILE = Path.home() / ".config" / "whisperhoe" / "brain_key"
-ACTIONS = ("say", "type", "keys", "click", "open_url", "open_app", "command", "wait")
+ACTIONS = ("say", "show", "type", "keys", "click", "open_url", "open_app", "command", "wait")
 
 SYSTEM = """You are Yoyo, a voice assistant that controls the user's Linux desktop (X11, dwm).
 The user speaks Hinglish (Hindi + English). You always talk back in short, natural English.
 Turn every request into steps for the `act` tool. Step actions:
 - say: speak to the user: an answer, a summary, or a question if the request is unclear (1-3 sentences).
+- show: put longer text on screen without speaking it (summaries, lists, steps, explanations,
+  code). Pair it with a short say like "Here's the summary."
 - type: type text at the cursor (messages, emails, letters, replies). Give the finished text itself.
 - keys: press a key combo in xdotool syntax, e.g. ctrl+l, Return, ctrl+shift+t, alt+1.
 - click: click something visible on screen by its exact label from the visible items list.

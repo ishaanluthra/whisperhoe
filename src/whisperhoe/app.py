@@ -160,6 +160,10 @@ def _brain_context(include_screen: bool, request: str = "") -> str:
     return "\n".join(lines)
 
 
+_STEP_WORDS = {"type": "Type:", "keys": "Press", "click": "Click", "open_url": "Open"}
+_NEEDS_SCREEN = {"screen", "tile", "type", "keys", "url", "app", "focus", "closewin", "killapp"}
+
+
 def _answer(args: dict) -> str:
     from . import assist
 
@@ -193,6 +197,8 @@ class NullUI:
     def grid(self, x, y, w, h): pass
     def hints(self, items): pass
     def flash(self, x, y, w, h): pass
+    def view(self, name, on): pass
+    def log(self, kind, text): pass
     def note(self, label, text, seconds): print(f"[{label}] {text}")
 
 
@@ -216,6 +222,7 @@ class App:
         self.busy = False  # transcribing / acting
         self.listener = None
         self.brain = None
+        self.fullscreen = False
         self.voice = None
         self.last_typed = ""
         self._dict_started = False
@@ -502,6 +509,8 @@ class App:
                 self.loop.run_in_executor(None, self.stt.transcribe, audio), budget)
             ms = int((time.monotonic() - t0) * 1000)
             print(f"[{ms}ms] {'named' if named else self.session or self.mode}: {text!r}")
+            if text and self.cfg.activity_show_heard and self.session != "dictation":
+                self.ui.log("heard", text)
             if named:
                 rest = starts_with_name(romanize(text), self.cfg.wake_name)
                 if rest is None:  # not really said to us: ignore quietly
@@ -537,6 +546,7 @@ class App:
                 await self._command(text)
         except Exception as exc:  # noqa: BLE001 - keep the daemon alive
             print(f"[error] {exc!r}")
+            self.ui.log("error", (str(exc) or type(exc).__name__)[:200])
             self.pending = None
             self._set("error")
             self.ui.note("Error", (str(exc) or type(exc).__name__)[:80], 3)
@@ -553,8 +563,10 @@ class App:
         text = romanize(text)
         self.learn.note_dictation(text)
         self.stt.hotwords = self.learn.hotwords()
+        await self._leave_fullscreen()
         await self._run(type_text, text, self.cfg.paste)
         self.ui.note("Typed", _words(text), 4)
+        self.ui.log("result", _words(text))
         self.persona.last = Action("type", "Typed", {"text": text})
 
     # ---- commands ----------------------------------------------------------------------------
@@ -573,9 +585,11 @@ class App:
                 if action.kind != "plan":  # a plan already spoke for itself
                     label, caption, spoken = self.persona.ran(action, msg)
                     self.ui.note(label, caption, 4)
+                    self.ui.log("result", f"{action.desc.rstrip('?')}: {msg}")
                     self.say(spoken)
             else:
                 self.ui.note("Cancel", "Okay, cancelled.", 2.5)
+                self.ui.log("info", f"Cancelled: {action.desc}")
                 self.say("Okay, cancelled.")
             return
         if self.brain and self.brain.ready and _is_compound(text):
@@ -623,6 +637,7 @@ class App:
             huh = self.persona.huh()
             line = action.desc if action else huh
             self.ui.note("", line, 4)
+            self.ui.log("info", line)
             if not self.conversing:  # in conversation, background chatter shouldn't make me talk
                 self.say(line)
         elif action.confirm and self._risky_by_voice(action) and not self.cfg.hotkey_command:
@@ -634,6 +649,7 @@ class App:
             self.pending = action
             self.pending_needs_key = self._risky_by_voice(action)
             self.pending_deadline = time.monotonic() + self.cfg.confirm_timeout_s
+            self.ui.log("info", f"Needs your yes: {action.desc}")
             if self.pending_needs_key:
                 self.ui.note("Confirm \u00b7 hold Right Alt, say yes", action.desc, 0)
                 self.say(f"{self.persona.confirm_line(action)} Hold Right Alt and say yes.")
@@ -649,6 +665,10 @@ class App:
             self.stt.hotwords = self.learn.hotwords()
             label, caption, spoken = self.persona.ran(action, msg)
             self.ui.note(label, caption, 4)
+            if action.kind != "plan":
+                detail = msg if msg and msg != action.desc else ""
+                self.ui.log("error" if failed(msg) else "result",
+                            f"{action.desc}{': ' + detail if detail else ''}")
             self.say(spoken)
 
     def _risky_by_voice(self, action: Action) -> bool:
@@ -659,6 +679,10 @@ class App:
         if action.kind == "orb":  # the orb lives in the UI, not in the executor
             self.ui.move(*action.args["pos"])
             return action.desc
+        if action.kind == "view":
+            return await self._view(action.args["name"], action.args["on"])
+        if action.kind in _NEEDS_SCREEN:
+            await self._leave_fullscreen()
         if action.kind == "screen":
             return await self._screen_click(action)
         if action.kind == "plan":
@@ -707,6 +731,7 @@ class App:
     # ---- brain -----------------------------------------------------------------------------------
     async def _ask_brain(self, text: str):
         self.ui.note("Thinking", "\u2026", 0)
+        self.ui.log("do", "Thinking about it\u2026")
         ctx = await self._run(_brain_context, self.cfg.brain_screen, text)
         try:
             steps = await asyncio.wait_for(self._run(self.brain.plan, text, ctx), 25)
@@ -725,10 +750,17 @@ class App:
         said = ""
         for step in steps:
             kind, value = step["action"], step["value"].strip()
+            if kind in ("type", "keys", "click", "open_url", "open_app"):
+                await self._leave_fullscreen()
+            if kind in ("type", "keys", "click", "open_url"):
+                self.ui.log("step", f"{_STEP_WORDS[kind]} {value[:160]}")
             if kind == "say":
                 said = value
                 self.ui.note("", value, 6)
+                self.ui.log("answer", value)
                 self.say(value)
+            elif kind == "show":
+                self.ui.log("answer", value[:2000])
             elif kind == "type":
                 await self._run(type_text, value, self.cfg.paste, True)  # brain text keeps its formatting
             elif kind == "keys":
@@ -752,6 +784,7 @@ class App:
                 if act.kind == "session":
                     await self._start_session(act.args["name"])
                     break
+                self.ui.log("step", act.desc)  # English description, not the Hinglish phrase
                 await self._execute(act)
             elif kind == "wait":
                 try:
@@ -795,6 +828,7 @@ class App:
         chime()
         msg = f"Reminder: {entry[2]}." if entry[2] else "Time's up!"
         self.ui.note("Timer", msg, 10)
+        self.ui.log("info", msg)
         self.say(msg)
 
     # ---- routines --------------------------------------------------------------------------------
@@ -865,6 +899,7 @@ class App:
         body = re.sub(r"<[^>]+>", "", body)
         text = f"{app}: {summary}" + (f". {body}" if body and body != summary else "")
         self.ui.note("Notification", text[:180], 6)
+        self.ui.log("info", text[:400])
         self.say(text[:180])
 
     async def _battery_watch(self):
@@ -885,6 +920,7 @@ class App:
                     warned = limit
                     msg = f"Battery is at {pct} percent. Plug in soon."
                     self.ui.note("Battery", msg, 8)
+                    self.ui.log("info", msg)
                     self.say(msg)
                     break
 
@@ -930,6 +966,9 @@ class App:
     async def _start_session(self, name: str):
         from . import screen
 
+        await self._leave_fullscreen()
+        self.ui.log("do", {"dictation": "Dictation on", "grid": "Grid on screen", "numbers": "Numbering the screen",
+                           "type_once": "Typing your next sentence"}.get(name, name))
         if name == "type_once":
             self.session = "type_once"
             self.ui.note("Type", "Go ahead, I'll type your next sentence.", 0)
@@ -957,6 +996,24 @@ class App:
             self.ui.hints([(*t.center, i + 1) for i, t in enumerate(self.targets)])
             self.ui.note("Numbers", f"Say a number, 1 to {len(self.targets)}.", 0)
             self.say("Say a number.")
+
+    async def _view(self, name: str, on: bool) -> str:
+        if name == "fullscreen":
+            if not on and not self.fullscreen:  # not ours: leave the app's fullscreen instead
+                await self._run(commands.run, Action("keys", "Escape", {"keys": ["Escape"]}))
+                return "Exited fullscreen."
+            self.fullscreen = on
+            self.ui.view("fullscreen", on)
+            return "Fullscreen on." if on else "Back to normal."
+        self.ui.view("panel", on)
+        return "Showing activity." if on else "Activity hidden."
+
+    async def _leave_fullscreen(self):
+        """Clicks, typing and screen reading need the real apps in front."""
+        if self.fullscreen:
+            self.fullscreen = False
+            self.ui.view("fullscreen", False)
+            await asyncio.sleep(0.35)
 
     def _end_session(self, message: str):
         self.session = None

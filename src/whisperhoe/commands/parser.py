@@ -230,7 +230,7 @@ def r_browser(words, toks, low, apps):
         return _keys("Incognito window", "ctrl+shift+n")
     if _hit(toks, _n("refresh", "reload", "taza")):
         return _keys("Refresh", "F5")
-    if _hit(toks, _n("fullscreen")) or ("full" in toks and "screen" in toks):
+    if _hit(toks, _n("fullscreen")) or (norm_token("full") in toks and norm_token("screen") in toks):
         return _keys("Fullscreen", "F11")
     if _hit(toks, _n("bookmark")):
         return _keys("Bookmark", "ctrl+d")
@@ -540,6 +540,22 @@ def r_routine(words, toks, low, apps):
     return Action("routine", f"Run {name}", {"op": "run", "name": name})
 
 
+# ---- what you see: fullscreen view and activity panel --------------------------------------
+def r_view(words, toks, low, apps):
+    """'fullscreen mode', 'jarvis mode', 'exit fullscreen', 'show activity', 'hide activity'."""
+    full = _hit(toks, _n("fullscreen", "dashboard")) or (norm_token("full") in toks and norm_token("screen") in toks)
+    off = _hit(toks, _n("exit", "band", "close", "off", "hatao", "normal", "chhota", "small", "minimize",
+                        "minimise", "wapas"))
+    if full and (off or _hit(toks, _n("mode", "jarvis", "yoyo", "apna", "dashboard", "tum", "khud"))):
+        return Action("view", "Fullscreen", {"name": "fullscreen", "on": not off})
+    if _hit(toks, _n("jarvis")) and _hit(toks, _n("mode")):
+        return Action("view", "Fullscreen", {"name": "fullscreen", "on": True})
+    if _hit(toks, _n("activity", "log", "history")) and len(toks) <= 5:
+        hide = _hit(toks, _n("hide", "band", "close", "off", "hatao", "chhupao"))
+        return Action("view", "Activity panel", {"name": "panel", "on": not hide})
+    return None
+
+
 # ---- sessions, keys, windows, undo ---------------------------------------------------------
 WM_MOD = "alt"  # window-manager modifier; the app sets it from config
 SESSION_WORDS = {"dictation": _n("dictation", "dictate", "likhna", "likhte"),
@@ -784,7 +800,7 @@ def r_open(words, toks, low, apps):
     return None
 
 
-RULES = (r_shell, r_session, r_routine, r_timer, r_type, r_read, r_info, r_power, r_volume, r_media,
+RULES = (r_shell, r_session, r_view, r_routine, r_timer, r_type, r_read, r_info, r_power, r_volume, r_media,
          r_tile, r_window, r_ask, r_orb, r_browser,
          r_keys, r_undo, r_edit, r_screen, r_focus,
          r_search, r_play, r_close, r_open)

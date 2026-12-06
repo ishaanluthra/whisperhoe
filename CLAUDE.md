@@ -42,6 +42,9 @@ Run with `whisperhoe` (launcher `~/.local/bin/whisperhoe` -> `uv run whisperhoe`
 ## Brain (`brain.py`, optional)
 - OpenAI-compatible chat API (default Groq `openai/gpt-oss-120b` (llama-3.3-70b is not offered on this account; qwen rejects forced tool_choice)), forced `act` tool returning steps from whisperhoe actions only (say/type/keys/click/open_url/open_app/command/wait). Used when the parser fails or the request is compound (`_is_compound`: >=8 words or and/then/phir). Context: window title/class, a11y labels + text, selection (`brain_screen`). `_run_plan` keeps every safety rule: confirm-required commands are skipped, terminal Enter blocked, plans that send/submit/delete/buy (`_plan_is_risky`) go through the confirm flow. Key from env or ~/.config/whisperhoe/brain_key; never written or printed by us.
 
+## Seeing results
+- `ui.log(kind, text)` -> `Bridge.log_added` feeds `panel.ActivityPanel` (right-edge card, auto/always/off) and the fullscreen view in `overlay.py` (`on_view`/`_paint_full`, ~28% CPU only while on, 30 fps dirty-rect). Kinds: heard (only with activity_show_heard), do, step, result, answer, info, error. `App._leave_fullscreen()` runs before anything that needs the real screen (`_NEEDS_SCREEN`, plan steps, sessions, typing). Brain has a `show` step for long text. `r_view` handles fullscreen/jarvis mode and activity panel; plain "full screen karo" is still the app's F11.
+
 ## Layout
 - `app.py`: state machine (loading, idle, listening, thinking, confirming, error), dictate vs command flow
 - `commands/parser.py`: Hinglish rules -> `Action`; `executor.py` runs them; `apps.py` indexes .desktop files; `text.py` romanize, normalise, phonetic skeleton

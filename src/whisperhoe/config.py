@@ -51,6 +51,9 @@ class Config:
     brain_url: str = "https://api.groq.com/openai/v1/chat/completions"
     brain_model: str = "openai/gpt-oss-120b"
     brain_screen: bool = True  # send the focused window's labels/text with each brain request
+    # what you see
+    activity_panel: str = "auto"  # auto (shows on activity), always, off
+    activity_show_heard: bool = False  # also list what you said (Hinglish) in the activity feed
     # proactive
     speak_notifications: bool = True  # read desktop notifications aloud
     battery_alerts: bool = True  # warn at 15% and 5% while unplugged
