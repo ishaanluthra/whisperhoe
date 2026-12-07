@@ -2,7 +2,7 @@
 
 Local voice dictation and voice commands for Linux, in Hinglish (Hindi + English), with a glowing orb overlay that listens, thinks and talks back. Everything runs on your machine: no cloud, no account, no AI API.
 
-- **Hands-free conversation**: say **"Yoyo"** or **"Wake up yoyo"** and it keeps listening and doing every command you say until you say **"bye-bye"**. No keys are grabbed, so all your keyboard shortcuts keep working (optional hotkeys: `hotkey_dictate = "Caps_Lock"`, `hotkey_command = "Alt_R"`).
+- **Hands-free conversation**: say **"Yoyo"** or **"Wake up yoyo"** and it does one command, then goes back to waiting for the name. No keys are grabbed, so all your keyboard shortcuts keep working (optional hotkeys: `hotkey_dictate = "Caps_Lock"`, `hotkey_command = "Alt_R"`).
 - **Hears you, not your computer**: PipeWire's echo canceller removes whatever your speakers play (videos, music, its own voice) from the mic (`echo_cancel = true`). In conversation mode, anything that isn't a command is typed.
 - **Timers and reminders**: "10 minute ka timer", "remind me in 20 minutes to drink water", "5 baje yaad dilana meeting", "timer kitna bacha", "timer cancel karo".
 - **Quick answers**: "battery kitni hai", "cpu kitna use ho raha", "delhi ka weather", "kaunsa gaana chal raha hai", "25 into 48", "15 percent of 200".
@@ -107,7 +107,6 @@ What is sent: only those requests, plus the focused window's title, visible labe
 The wake word can be triggered by any voice near the mic, including a video or a call. So:
 
 - Shell commands, shutdown/restart and Enter in a terminal are **refused by voice** by default. Set `hotkey_command = "Alt_R"` to allow them with Right Alt + "yes", or `handsfree_risky = true` to allow a spoken "yes" (anyone near the mic could give it).
-- In conversation mode everything heard is treated as a command until "bye-bye", including speech from videos; misheard chatter is shown but not spoken back.
 - Closing apps or windows asks first and accepts a spoken "yes" / "haan".
 - Pressing Enter (or Ctrl+M / Ctrl+J) in a terminal by voice also needs Right Alt + "yes", so typed text can't be run by someone else's voice. Hands-free dictation ends after 90 s of silence. If the focused window can't be identified it is treated as a terminal; add others with `terminal_classes = ["myterm"]`.
 

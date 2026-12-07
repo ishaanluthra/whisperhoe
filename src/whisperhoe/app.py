@@ -48,15 +48,6 @@ def submits_line(keys) -> bool:
     return False
 
 
-_BYE = {"bye", "bye bye", "byebye", "goodbye", "good bye", "bye yoyo", "bye bye yoyo", "tata",
-        "so jao", "stop listening", "bye jarvis"}
-
-
-def _is_bye(text: str) -> bool:
-    words = [w for w in "".join(c if c.isalnum() or c.isspace() else " " for c in romanize(text).lower()).split()]
-    return " ".join(words) in _BYE or " ".join(w for w in words if w not in ("ok", "okay", "thanks", "thank", "you")) in _BYE
-
-
 ROUTINES = Path.home() / ".config" / "whisperhoe" / "routines.json"
 _SENDING = ("send", "submit", "post", "delete", "remove", "buy", "pay", "order", "confirm", "publish",
             "tweet", "reply", "bhejo", "share", "checkout", "allow", "install", "download", "accept",
@@ -217,7 +208,7 @@ class App:
         self.session: str | None = None  # dictation | grid | numbers
         self.hotkey_live = False  # a hotkey owns the mic right now
         self.capturing = False  # hands-free command capture after the wake word
-        self.conversing = False  # after the wake name: keep taking commands until "bye-bye"
+        self.conversing = False  # after the wake name: take exactly one command, then back to waiting for the name
         self.speaking = False
         self.busy = False  # transcribing / acting
         self.listener = None
@@ -414,7 +405,7 @@ class App:
         chime("on")  # activation sound; echo cancellation keeps it out of the mic
         self.mode, self.capturing, self.conversing = "command", True, True
         self._set("listening")
-        self.ui.note("Listening", "I'm listening. Say \u201cbye-bye\u201d when you're done.", 0)
+        self.ui.note("Listening", "I'm listening.", 0)
         if not already:
             self.listener.capture(5.0, self.cfg.command_silence_s, skip_s=0.15)
 
@@ -520,14 +511,6 @@ class App:
                     self._wake()
                     return
                 self.mode, self.conversing = "command", True
-            if self.conversing and not self.session and not self.pending and _is_bye(text):
-                self.conversing = False
-                from .voice import chime
-
-                chime("off")
-                self.ui.note("", "Bye.", 2.5)
-                self.say("Bye.")
-                return
             if self.conversing and not self.session and not self.pending:
                 self.mode = "command"
             if not text:
@@ -554,6 +537,8 @@ class App:
         finally:
             self.busy = False
             if not self.capturing:  # a bare wake name already started listening
+                if not self.session and not self.pending:
+                    self.conversing = False  # one command per wake
                 self._settle()
 
     async def _run(self, fn, *args):
@@ -605,9 +590,6 @@ class App:
         if (action is None or action.kind == "miss") and self.brain and self.brain.ready:
             await self._ask_brain(text)  # the rules don't know this one: let the brain plan it
             return
-        if action is None and self.conversing and self.source == "voice":
-            await self._type(text)  # not a command: in conversation, just type what was said
-            return
         if action is not None and action.kind == "session":
             await self._start_session(action.args["name"])
             return
@@ -638,8 +620,7 @@ class App:
             line = action.desc if action else huh
             self.ui.note("", line, 4)
             self.ui.log("info", line)
-            if not self.conversing:  # in conversation, background chatter shouldn't make me talk
-                self.say(line)
+            self.say(line)
         elif action.confirm and self._risky_by_voice(action) and not self.cfg.hotkey_command:
             # fail closed: with no confirm key, risky voice actions are refused unless opted in
             msg = "For safety I won't do that by voice. Set handsfree_risky to allow it."
